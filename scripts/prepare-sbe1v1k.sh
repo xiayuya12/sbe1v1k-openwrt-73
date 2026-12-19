@@ -58,7 +58,16 @@ resolve_linux_sha256() {
   return 1
 }
 
-# 2. 切换 probe 内核槽位并准备 7.3 目录基线
+upsert_mk_var() {
+  local file="$1" key="$2" val="$3"
+  if grep -q "^${key}:=" "$file" 2>/dev/null; then
+    sed -i "s/^${key}:=.*/${key}:=${val}/" "$file"
+  else
+    printf '\n%s:=%s\n' "$key" "$val" >> "$file"
+  fi
+}
+
+# 2. 切换 probe 内核槽位（补齐 LINUX_VERSION-<patchver> 与 HASH）
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
     log "Resolving linux_sha256 for ${LINUX_VER}..."
@@ -70,30 +79,38 @@ if [ "$MODE" = "probe" ]; then
     LINUX_SHA256="$(printf '%s' "$LINUX_SHA256" | tr '[:upper:]' '[:lower:]')"
   fi
 
-  log "Patching KERNEL_PATCHVER:=${PATCHVER} (${LINUX_VER})..."
+  suffix="${LINUX_VER#${PATCHVER}}"
+  [ -n "$suffix" ] || suffix=".0"
+
+  log "Patching KERNEL_PATCHVER:=${PATCHVER}, LINUX_VERSION-${PATCHVER}:=${suffix} (${LINUX_VER})..."
   sed -i "s/^KERNEL_PATCHVER:=.*/KERNEL_PATCHVER:=${PATCHVER}/" "$QCB_MK"
-  grep -q "^KERNEL_PATCHVER:=${PATCHVER}$" "$QCB_MK" || {
-    echo "FATAL: failed to set KERNEL_PATCHVER:=${PATCHVER}"
-    exit 1
-  }
+  grep -q "^KERNEL_PATCHVER:=${PATCHVER}$" "$QCB_MK"
 
   [ -d "${QCB_DIR}/patches-${PATCHVER}" ] || [ ! -d "${QCB_DIR}/patches-6.18" ] || \
     cp -r "${QCB_DIR}/patches-6.18" "${QCB_DIR}/patches-${PATCHVER}"
   [ -f "${QCB_DIR}/config-${PATCHVER}" ] || [ ! -f "${QCB_DIR}/config-6.18" ] || \
     cp "${QCB_DIR}/config-6.18" "${QCB_DIR}/config-${PATCHVER}"
 
-  if grep -q "^LINUX_KERNEL_HASH-${LINUX_VER}:=" include/kernel-version.mk 2>/dev/null; then
-    sed -i "s/^LINUX_KERNEL_HASH-${LINUX_VER}:=.*/LINUX_KERNEL_HASH-${LINUX_VER}:=${LINUX_SHA256}/" include/kernel-version.mk
-  else
-    printf '\nLINUX_KERNEL_HASH-%s:=%s\n' "$LINUX_VER" "$LINUX_SHA256" >> include/kernel-version.mk
-  fi
+  upsert_mk_var "include/kernel-version.mk" "LINUX_VERSION-${PATCHVER}" "$suffix"
+  upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 
   git diff "$QCB_MK" include/kernel-version.mk || true
 fi
 
-# 3. 只清必要缓存，跳过耗时的全量 prereq
-log "Cleaning target metadata cache and writing .config..."
+# 3. 清理旧配置与元数据缓存，先单独验证 qualcommbe DUMP=1
+log "Cleaning target metadata cache and probing qualcommbe DUMP=1..."
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig*
+
+if ! make -C "$QCB_DIR" DUMP=1 >/tmp/qcb-dump.out 2>/tmp/qcb-dump.err; then
+  echo "FATAL: qualcommbe DUMP=1 failed"
+  cat /tmp/qcb-dump.err || true
+  exit 1
+fi
+grep -q '^Target: qualcommbe$' /tmp/qcb-dump.out || {
+  echo "FATAL: Target: qualcommbe missing from DUMP=1 output"
+  head -n 40 /tmp/qcb-dump.out || true
+  exit 1
+}
 
 cat <<'EOF' > .config
 CONFIG_TARGET_qualcommbe=y
@@ -111,23 +128,18 @@ if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/nu
   echo "CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y" >> .config
 fi
 
-# 4. 带 5 分钟超时的非交互 defconfig（不再调用 menuconfig / olddefconfig）
+# 4. 非交互 defconfig 收敛
 log "Running make defconfig (timeout 300s)..."
 timeout -k 10 300 make -j1 defconfig < /dev/null
 
-# 5. 强校验与失败诊断
+# 5. 强校验目标符号
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
 
-if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
+grep -q '^CONFIG_TARGET_qualcommbe=y' .config || {
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
-  echo "=== tmp/.targetinfo qualcommbe dump ==="
-  grep -n -C 5 'qualcommbe' tmp/.targetinfo 2>/dev/null | head -n 60 || true
-  echo "=== include/kernel-version.mk tail ==="
-  tail -n 20 include/kernel-version.mk || true
   exit 1
-fi
-
+}
 if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
   echo "FATAL: CONFIG_TARGET_mediatek=y leaked"
   exit 1
