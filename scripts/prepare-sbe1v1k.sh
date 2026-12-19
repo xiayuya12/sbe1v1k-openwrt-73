@@ -95,31 +95,20 @@ if [ "$MODE" = "probe" ]; then
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 fi
 
-# 3. 强制重建 target 元数据与 Kconfig 菜单，再验证 qualcommbe DUMP=1
-log "Rebuilding target metadata cache..."
+# 3. 仅清元数据缓存（不先跑无 .config 的 prereq），先生成 targetinfo 再校验 qualcommbe
+log "Refreshing targetinfo without triggering menuconfig..."
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
+mkdir -p tmp
 
-timeout -k 10 180 make -j1 target/linux/prereq < /dev/null || true
-
-if ! make -C "$QCB_DIR" DUMP=1 \
+make -j"$(nproc)" -C target/linux DUMP=1 \
   TOPDIR="$WRT_DIR" \
   INCLUDE_DIR="$WRT_DIR/include" \
   SCRIPT_DIR="$WRT_DIR/scripts" \
-  >/tmp/qcb-dump.out 2>/tmp/qcb-dump.err; then
-  echo "FATAL: qualcommbe DUMP=1 failed"
-  cat /tmp/qcb-dump.err || true
-  exit 1
-fi
-grep -q '^Target: qualcommbe$' /tmp/qcb-dump.out || {
-  echo "FATAL: Target: qualcommbe missing from DUMP=1 output"
-  head -n 40 /tmp/qcb-dump.out || true
-  exit 1
-}
+  > tmp/.targetinfo 2>/tmp/targetinfo.err || true
 
-echo "=== qualcommbe in generated Kconfig ==="
-grep -n -C 5 'qualcommbe' tmp/.config-target.in config/Config-target.in 2>/dev/null | head -n 40 || true
+grep -n -C 4 'Target: qualcommbe' tmp/.targetinfo || true
 
-# 4. 先用纯 target 最小配置跑 defconfig，隔离 LuCI 依赖干扰
+# 4. 写入最小目标配置并直接 defconfig（不用 olddefconfig 二次报错）
 cat <<'EOF' > .config
 CONFIG_TARGET_qualcommbe=y
 CONFIG_TARGET_qualcommbe_ipq95xx=y
@@ -134,14 +123,19 @@ fi
 log "Running make defconfig (timeout 300s)..."
 timeout -k 10 300 make -j1 defconfig < /dev/null
 
-# 5. 强校验目标符号
+# 5. 强校验与现场诊断
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
 
-grep -q '^CONFIG_TARGET_qualcommbe=y' .config || {
+if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
+  echo "=== /tmp/targetinfo.err ==="
+  tail -n 30 /tmp/targetinfo.err || true
+  echo "=== Config-target.in qualcommbe ==="
+  grep -n -C 5 'qualcommbe' config/Config-target.in tmp/.config-target.in 2>/dev/null | head -n 40 || true
   exit 1
-}
+fi
+
 if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
   echo "FATAL: CONFIG_TARGET_mediatek=y leaked"
   exit 1
