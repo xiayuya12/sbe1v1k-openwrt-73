@@ -67,7 +67,7 @@ upsert_mk_var() {
   fi
 }
 
-# 2. 切换 probe 内核槽位（补齐 LINUX_VERSION-<patchver> 与 HASH）
+# 2. 切换 probe 内核槽位
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
     log "Resolving linux_sha256 for ${LINUX_VER}..."
@@ -93,13 +93,13 @@ if [ "$MODE" = "probe" ]; then
 
   upsert_mk_var "include/kernel-version.mk" "LINUX_VERSION-${PATCHVER}" "$suffix"
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
-
-  git diff "$QCB_MK" include/kernel-version.mk || true
 fi
 
-# 3. 清理旧配置与元数据缓存，带完整变量校验 qualcommbe DUMP=1
-log "Cleaning target metadata cache and probing qualcommbe DUMP=1..."
-rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig*
+# 3. 强制重建 target 元数据与 Kconfig 菜单，再验证 qualcommbe DUMP=1
+log "Rebuilding target metadata cache..."
+rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
+
+timeout -k 10 180 make -j1 target/linux/prereq < /dev/null || true
 
 if ! make -C "$QCB_DIR" DUMP=1 \
   TOPDIR="$WRT_DIR" \
@@ -110,24 +110,21 @@ if ! make -C "$QCB_DIR" DUMP=1 \
   cat /tmp/qcb-dump.err || true
   exit 1
 fi
-if ! grep -q '^Target: qualcommbe$' /tmp/qcb-dump.out; then
+grep -q '^Target: qualcommbe$' /tmp/qcb-dump.out || {
   echo "FATAL: Target: qualcommbe missing from DUMP=1 output"
   head -n 40 /tmp/qcb-dump.out || true
   exit 1
-fi
-log "qualcommbe DUMP=1 OK."
+}
 
-# 4. 写入最小配置并执行非交互 defconfig 收敛
+echo "=== qualcommbe in generated Kconfig ==="
+grep -n -C 5 'qualcommbe' tmp/.config-target.in config/Config-target.in 2>/dev/null | head -n 40 || true
+
+# 4. 先用纯 target 最小配置跑 defconfig，隔离 LuCI 依赖干扰
 cat <<'EOF' > .config
 CONFIG_TARGET_qualcommbe=y
 CONFIG_TARGET_qualcommbe_ipq95xx=y
 CONFIG_TARGET_MULTI_PROFILE=n
 CONFIG_TARGET_PER_DEVICE_ROOTFS=y
-CONFIG_PACKAGE_luci=y
-# 关闭内核调试符号，避免正式包体积膨胀
-# CONFIG_KERNEL_DEBUG_KERNEL is not set
-# CONFIG_KERNEL_DEBUG_INFO is not set
-# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
 EOF
 
 if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/null; then
@@ -141,10 +138,10 @@ timeout -k 10 300 make -j1 defconfig < /dev/null
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
 
-if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
+grep -q '^CONFIG_TARGET_qualcommbe=y' .config || {
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
   exit 1
-fi
+}
 if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
   echo "FATAL: CONFIG_TARGET_mediatek=y leaked"
   exit 1
