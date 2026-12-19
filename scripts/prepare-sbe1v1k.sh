@@ -78,7 +78,7 @@ copy_slot_if_missing() {
   fi
 }
 
-# 2. 切换 probe 内核槽位（补齐 qualcommbe 与 generic 的 7.3 槽位）
+# 2. 切换 probe 内核槽位
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
     log "Resolving linux_sha256 for ${LINUX_VER}..."
@@ -104,18 +104,32 @@ if [ "$MODE" = "probe" ]; then
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 fi
 
-# 3. 清理旧配置与缓存，先验证 target-metadata 是否能产出 qualcommbe Kconfig
+# 3. 清理旧缓存并导出合法的 Kconfig target 片段
 log "Cleaning stale config and metadata caches..."
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
 mkdir -p tmp
 
 if [ -x scripts/target-metadata.pl ]; then
-  make -j"$(nproc)" -C target/linux/qualcommbe val >/dev/null 2>&1 || true
-  perl scripts/target-metadata.pl kconfig tmp/.targetinfo > tmp/.config-target.in 2>/tmp/meta-kconfig.err || true
+  make -j"$(nproc)" -C "$QCB_DIR" DUMP=1 \
+    TOPDIR="$WRT_DIR" \
+    INCLUDE_DIR="$WRT_DIR/include" \
+    SCRIPT_DIR="$WRT_DIR/scripts" \
+    > tmp/.targetinfo 2>/tmp/targetinfo.err || true
+  perl scripts/target-metadata.pl config tmp/.targetinfo > tmp/.config-target.in 2>/tmp/meta-kconfig.err || true
   echo "=== Kconfig symbol check (qualcommbe) ==="
-  grep -n -C 3 'TARGET_qualcommbe' tmp/.config-target.in config/Config-target.in 2>/dev/null | head -n 30 || true
+  grep -n -C 4 'TARGET_qualcommbe' tmp/.config-target.in 2>/dev/null | head -n 30 || true
 fi
 
+if ! grep -q 'TARGET_qualcommbe' tmp/.config-target.in 2>/dev/null; then
+  echo "FATAL: TARGET_qualcommbe missing from generated target-metadata Kconfig"
+  echo "=== /tmp/targetinfo.err ==="
+  tail -n 20 /tmp/targetinfo.err || true
+  echo "=== /tmp/meta-kconfig.err ==="
+  tail -n 20 /tmp/meta-kconfig.err || true
+  exit 1
+fi
+
+# 4. 写入最小目标配置并跑 defconfig
 cat <<'EOF' > .config
 CONFIG_TARGET_qualcommbe=y
 CONFIG_TARGET_qualcommbe_ipq95xx=y
@@ -130,17 +144,14 @@ fi
 log "Running make defconfig (timeout 300s)..."
 timeout -k 10 300 make -j1 defconfig < /dev/null
 
-# 4. 强校验与现场诊断
+# 5. 强校验
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
 
-if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
+grep -q '^CONFIG_TARGET_qualcommbe=y' .config || {
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
-  echo "=== /tmp/meta-kconfig.err ==="
-  tail -n 30 /tmp/meta-kconfig.err || true
   exit 1
-fi
-
+}
 if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
   echo "FATAL: CONFIG_TARGET_mediatek=y leaked"
   exit 1
