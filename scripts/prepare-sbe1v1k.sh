@@ -102,6 +102,19 @@ if [ "$MODE" = "probe" ]; then
     [ -f "${d}/config-${PATCHVER}" ] || [ ! -f "${d}/config-6.18" ] || cp "${d}/config-6.18" "${d}/config-${PATCHVER}"
   done
 
+  # gpio-button-hotplug needs OpenWrt's exported uevent helpers. They live in
+  # generic/hack-6.18 and are not selected automatically without hack-7.3.
+  GEN_HACK_DIR="${GEN_DIR}/hack-${PATCHVER}"
+  mkdir -p "$GEN_HACK_DIR"
+  for p in "910-kobject_uevent.patch" "911-kobject_add_broadcast_uevent.patch"; do
+    if [ ! -f "${GEN_DIR}/hack-6.18/${p}" ]; then
+      echo "FATAL: missing generic hack prerequisite: ${GEN_DIR}/hack-6.18/${p}"
+      exit 1
+    fi
+    cp -f "${GEN_DIR}/hack-6.18/${p}" "${GEN_HACK_DIR}/${p}"
+    log "Enabled generic hack ${p} for ${PATCHVER}."
+  done
+
   PATCH_DIR="${QCB_DIR}/patches-${PATCHVER}"
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
   SKIP_PATCHES=(
