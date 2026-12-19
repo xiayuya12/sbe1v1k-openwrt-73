@@ -98,21 +98,48 @@ if [ "$MODE" = "probe" ]; then
   sed -i "s/^KERNEL_PATCHVER:=.*/KERNEL_PATCHVER:=${PATCHVER}/" "$QCB_MK"
 
   for d in "$QCB_DIR" "$GEN_DIR"; do
-    [ -d "${d}/patches-${PATCHVER}" ] || [ ! -d "${d}/patches-6.18" ] || cp -r "${d}/patches-6.18" "${d}/patches-${PATCHVER}"
+    [ -d "${d}/patches-${PATCHVER}" ] || [ ! -d "${d}/patches-6.18" ] || cp -R "${d}/patches-6.18" "${d}/patches-${PATCHVER}"
     [ -f "${d}/config-${PATCHVER}" ] || [ ! -f "${d}/config-6.18" ] || cp "${d}/config-6.18" "${d}/config-${PATCHVER}"
   done
 
+  PATCH_DIR="${QCB_DIR}/patches-${PATCHVER}"
+  SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
   SKIP_PATCHES=(
     "0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
     "0350-arm64-dts-qcom-add-AQR-NVMEM-node-for-IPQ9574-RDP433.patch"
+    "0351-arm64-dts-qcom-Add-label-to-EDMA-port-for-IPQ9574-RD.patch"
   )
-  mkdir -p "/tmp/skipped-patches-${PATCHVER}"
+  mkdir -p "$SKIP_DIR"
+  BEFORE_LIST="$(mktemp)"
+  AFTER_LIST="$(mktemp)"
+  ls -1A "$PATCH_DIR" | LC_ALL=C sort > "$BEFORE_LIST"
+  log "Probe patch isolation BEFORE (${PATCH_DIR}):"
+  sed 's/^/  BEFORE /' "$BEFORE_LIST"
   for p in "${SKIP_PATCHES[@]}"; do
-    if [ -f "${QCB_DIR}/patches-${PATCHVER}/${p}" ]; then
-      mv "${QCB_DIR}/patches-${PATCHVER}/${p}" "/tmp/skipped-patches-${PATCHVER}/"
+    if [ -f "${PATCH_DIR}/${p}" ]; then
+      mv "${PATCH_DIR}/${p}" "${SKIP_DIR}/"
       log "Temporarily isolated ${p} for probe."
+    elif [ -f "${SKIP_DIR}/${p}" ]; then
+      log "Already isolated ${p} (present in ${SKIP_DIR})."
+    else
+      echo "FATAL: expected probe-conflict patch not found: ${PATCH_DIR}/${p}"
+      echo "       Upstream may have renamed it; refusing to continue with silent non-isolation."
+      exit 1
     fi
   done
+  ls -1A "$PATCH_DIR" | LC_ALL=C sort > "$AFTER_LIST"
+  log "Probe patch isolation AFTER (${PATCH_DIR}):"
+  sed 's/^/  AFTER  /' "$AFTER_LIST"
+  log "Probe patch isolation diff (BEFORE -> AFTER):"
+  diff -u --label "BEFORE ${PATCH_DIR}" --label "AFTER ${PATCH_DIR}" "$BEFORE_LIST" "$AFTER_LIST" || true
+  for p in "${SKIP_PATCHES[@]}"; do
+    if [ -e "${PATCH_DIR}/${p}" ]; then
+      echo "FATAL: isolation failed, still present in ${PATCH_DIR}: ${p}"
+      exit 1
+    fi
+  done
+  rm -f "$BEFORE_LIST" "$AFTER_LIST"
+  log "Isolation verified: ${#SKIP_PATCHES[@]} patches absent from ${PATCH_DIR}; they are kept in ${SKIP_DIR}."
 
   GEN_KERNEL_MK="${GEN_DIR}/kernel-${PATCHVER}"
   if [ ! -f "$GEN_KERNEL_MK" ]; then
@@ -166,10 +193,24 @@ upsert_kconfig_val ".config" "CONFIG_KERNEL_WERROR" "n"
 
 grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|MULTI_PROFILE|PER_DEVICE_ROOTFS)|PACKAGE_(luci|uhttpd|ca-bundle|libustream-mbedtls))=|DEVICE_askey_sbe1v1k=' .config || true
 
+if [ "$INCLUDE_MIN_LUCI" = "1" ] && ! grep -q '^CONFIG_PACKAGE_luci=y' .config; then
+  log "WARNING: CONFIG_PACKAGE_luci was not selected (INCLUDE_MIN_LUCI=${INCLUDE_MIN_LUCI}, SKIP_FEEDS_INSTALL=${SKIP_FEEDS_INSTALL}). LuCI will be absent from the image."
+fi
+
 if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost in MODE=${MODE}"
   tail -n 30 /tmp/defconfig.err || true
   exit 1
+fi
+
+if [ "$MODE" = "probe" ]; then
+  for p in "${SKIP_PATCHES[@]}"; do
+    if [ -e "${QCB_DIR}/patches-${PATCHVER}/${p}" ]; then
+      echo "FATAL: probe isolation was undone before compile: ${QCB_DIR}/patches-${PATCHVER}/${p}"
+      exit 1
+    fi
+  done
+  log "Post-defconfig isolation recheck OK (MODE=probe, PATCHVER=${PATCHVER}): ${#SKIP_PATCHES[@]} patches are still absent."
 fi
 
 log "Prepare finished OK (MODE=${MODE})."

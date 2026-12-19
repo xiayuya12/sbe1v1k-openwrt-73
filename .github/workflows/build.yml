@@ -41,6 +41,11 @@ jobs:
       - name: Checkout build scripts
         uses: actions/checkout@v4
 
+      - name: Record workflow revision and inputs
+        run: |
+          echo "Workflow revision: ${GITHUB_SHA} (${GITHUB_REF})"
+          echo "mode=${{ inputs.mode }} kernel_patchver=${{ inputs.kernel_patchver }} kernel_version=${{ inputs.kernel_version }} stage_only=${{ inputs.stage_only }} skip_feeds_install=${{ inputs.skip_feeds_install }}"
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
@@ -77,7 +82,13 @@ jobs:
           restore-keys: |
             sbe1v1k-tc-${{ inputs.mode }}-${{ inputs.kernel_patchver }}-
             sbe1v1k-tc-${{ inputs.mode }}-
-            
+
+      - name: Report cache restore result
+        run: |
+          echo "cache-hit=${{ steps.cache-tc.outputs.cache-hit }}"
+          echo "cache-matched-key=${{ steps.cache-tc.outputs.cache-matched-key }}"
+          echo "cache-primary-key=${{ steps.cache-tc.outputs.cache-primary-key }}"
+
       - name: Staged compile (tools -> toolchain -> kernel -> optional world)
         env:
           STAGE_ONLY: ${{ inputs.stage_only }}
@@ -113,7 +124,7 @@ jobs:
             ls -lh bin/targets/qualcommbe/ipq95xx/ || true
           fi
       - name: Save dl, host tools and toolchain (even on kernel failure)
-        if: always() && steps.cache-tc.outputs.cache-hit != 'true'
+        if: always() && steps.cache-tc.outputs.cache-hit != 'true' && steps.cache-tc.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         with:
           path: |
