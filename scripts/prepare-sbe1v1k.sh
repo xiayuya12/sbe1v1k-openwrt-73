@@ -153,6 +153,40 @@ if [ "$MODE" = "probe" ]; then
     log "Dropped obsolete kmod-crypto-michael-mic dependency from mac80211 ath.mk."
   fi
 
+  # Linux 7.3.9 no longer exports a separate mdio-bus.ko; its code is part of
+  # the built-in libphy on this target. Remove the stale file and autoload
+  # entry from kmod-libphy.
+  NETDEV_MK="package/kernel/linux/modules/netdevices.mk"
+  if grep -qF 'drivers/net/phy/mdio-bus.ko' "$NETDEV_MK"; then
+    python3 - "$NETDEV_MK" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+lines = path.read_text().splitlines(keepends=True)
+out = []
+removed = False
+for line in lines:
+    if "drivers/net/phy/mdio-bus.ko" in line and "FILES:=" not in line:
+        if not out or not out[-1].rstrip("\r\n").endswith(" \\"):
+            raise SystemExit(f"FATAL: unexpected kmod-libphy FILES block in {path}")
+        out[-1] = out[-1].rstrip("\r\n")[:-2] + "\n"
+        removed = True
+        continue
+    out.append(line.replace("$(call AutoLoad,15,libphy mdio-bus,1)",
+                            "$(call AutoLoad,15,libphy,1)"))
+text = "".join(out)
+if not removed or "mdio-bus.ko" in text or "libphy mdio-bus" in text:
+    raise SystemExit(f"FATAL: kmod-libphy metadata was not updated in {path}")
+path.write_text(text)
+PY
+    log "Dropped mdio-bus.ko from kmod-libphy for Linux ${LINUX_VER}."
+  fi
+  if grep -qF 'drivers/net/phy/mdio-bus.ko' "$NETDEV_MK"; then
+    echo "FATAL: obsolete mdio-bus.ko is still referenced by kmod-libphy"
+    exit 1
+  fi
+
   PATCH_DIR="${QCB_DIR}/patches-${PATCHVER}"
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
   SKIP_PATCHES=(
