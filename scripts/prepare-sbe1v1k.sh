@@ -230,6 +230,19 @@ PY
     exit 1
   fi
 
+  # Linux 7.3.9's dtc dropped the graph_child_address check. Passing its
+  # -Wno flag makes dtc abort with "Unrecognized check name" during image
+  # DTB generation, so remove only that obsolete flag from image.mk.
+  IMAGE_MK="include/image.mk"
+  if grep -qF -- '-Wno-graph_child_address' "$IMAGE_MK"; then
+    sed -i '/-Wno-graph_child_address/d' "$IMAGE_MK"
+    log "Removed obsolete -Wno-graph_child_address flag from ${IMAGE_MK}."
+  fi
+  if grep -qF -- '-Wno-graph_child_address' "$IMAGE_MK"; then
+    echo "FATAL: obsolete -Wno-graph_child_address is still present in ${IMAGE_MK}"
+    exit 1
+  fi
+
   PATCH_DIR="${QCB_DIR}/patches-${PATCHVER}"
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
   SKIP_PATCHES=(
