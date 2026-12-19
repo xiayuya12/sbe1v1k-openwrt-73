@@ -25,11 +25,45 @@ QCB_MK="${QCB_DIR}/Makefile"
 echo "=== qualcommbe Makefile header ==="
 grep -nE '^(ARCH|BOARD|SUBTARGETS|FEATURES|KERNEL_PATCHVER|KERNEL_TESTING_PATCHVER|KERNELNAME)' "$QCB_MK" || true
 
+resolve_linux_sha256() {
+  local ver="$1"
+  local major="${ver%%.*}"
+  local tar_name="linux-${ver}.tar.xz"
+  local tmp_dir sum_file hash url
+  local urls=(
+    "https://cdn.kernel.org/pub/linux/kernel/v${major}.x/sha256sums.asc"
+    "https://mirrors.edge.kernel.org/pub/linux/kernel/v${major}.x/sha256sums.asc"
+  )
+
+  tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "$tmp_dir"' RETURN
+  sum_file="$tmp_dir/sha256sums.asc"
+
+  for url in "${urls[@]}"; do
+    if curl -fsSL --retry 3 --connect-timeout 15 "$url" -o "$sum_file" 2>/dev/null; then
+      hash="$(awk -v f="$tar_name" '$2 == f {print tolower($1); exit}' "$sum_file")"
+      if [[ "$hash" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "Resolved ${tar_name} sha256 from ${url}: ${hash}" >&2
+        printf '%s' "$hash"
+        return 0
+      fi
+    fi
+  done
+
+  echo "FATAL: could not resolve valid sha256 for ${tar_name} from sha256sums.asc" >&2
+  return 1
+}
+
 # 3. 按模式决定内核槽位
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
-    echo "FATAL: linux_sha256 is required in probe mode (for ${LINUX_VER})"
+    echo "=== [PROBE MODE] linux_sha256 empty, resolving from upstream sha256sums.asc ==="
+    LINUX_SHA256="$(resolve_linux_sha256 "$LINUX_VER")"
+  elif ! [[ "$LINUX_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "FATAL: invalid linux_sha256 format: ${LINUX_SHA256}"
     exit 1
+  else
+    LINUX_SHA256="$(printf '%s' "$LINUX_SHA256" | tr '[:upper:]' '[:lower:]')"
   fi
 
   echo "=== [PROBE MODE] Forcing KERNEL_PATCHVER:=${PATCHVER} (${LINUX_VER}) ==="
