@@ -66,7 +66,10 @@ if [ "$MODE" = "probe" ]; then
   fi
 
   sed -i "s/^KERNEL_PATCHVER:=.*/KERNEL_PATCHVER:=${PATCHVER}/" "$QCB_MK"
-  grep -q "^KERNEL_PATCHVER:=${PATCHVER}$" "$QCB_MK"
+  grep -q "^KERNEL_PATCHVER:=${PATCHVER}$" "$QCB_MK" || {
+    echo "FATAL: failed to set KERNEL_PATCHVER:=${PATCHVER}"
+    exit 1
+  }
 
   [ -d "${QCB_DIR}/patches-${PATCHVER}" ] || [ ! -d "${QCB_DIR}/patches-6.18" ] || \
     cp -r "${QCB_DIR}/patches-6.18" "${QCB_DIR}/patches-${PATCHVER}"
@@ -78,9 +81,13 @@ if [ "$MODE" = "probe" ]; then
   else
     printf '\nLINUX_KERNEL_HASH-%s:=%s\n' "$LINUX_VER" "$LINUX_SHA256" >> include/kernel-version.mk
   fi
+
+  # 刷新 target 信息缓存，确保 defconfig 读到最新的 KERNEL_PATCHVER
+  rm -rf tmp/info tmp/.targetinfo tmp/.kconfig*
+  git diff "$QCB_MK" include/kernel-version.mk || true
 fi
 
-# 4. 生成 .config 并做非交互收敛（绝不走 menuconfig）
+# 4. 写入最小配置，仅用非交互 defconfig 收敛（去掉会二次报错的 olddefconfig）
 rm -f .config .config.old
 rm -rf tmp
 
@@ -90,25 +97,31 @@ CONFIG_TARGET_qualcommbe_ipq95xx=y
 CONFIG_TARGET_MULTI_PROFILE=n
 CONFIG_TARGET_PER_DEVICE_ROOTFS=y
 CONFIG_PACKAGE_luci=y
+# 关闭内核调试符号，避免正式包体积膨胀
+# CONFIG_KERNEL_DEBUG_KERNEL is not set
+# CONFIG_KERNEL_DEBUG_INFO is not set
+# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
 EOF
 
 if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/null; then
   echo "CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y" >> .config
 fi
 
-# 先用 defconfig 补全缺失依赖，再做一次 olddefconfig 锁定目标；若仍失败直接报错退出
-make defconfig < /dev/null
-make olddefconfig < /dev/null
+if ! make defconfig < /dev/null; then
+  echo "=== defconfig failed, dumping verbose output ==="
+  make -j1 V=s defconfig < /dev/null || true
+  exit 1
+fi
 
 # 5. 强校验目标符号
+echo "=== Verified .config target lines ==="
+grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
+
 grep -q '^CONFIG_TARGET_qualcommbe=y' .config || {
-  echo "FATAL: CONFIG_TARGET_qualcommbe lost"
+  echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
   exit 1
 }
 if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
   echo "FATAL: CONFIG_TARGET_mediatek=y leaked"
   exit 1
 fi
-
-echo "=== Verified .config target lines ==="
-grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
