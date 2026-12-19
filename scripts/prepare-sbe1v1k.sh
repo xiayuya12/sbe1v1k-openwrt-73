@@ -7,6 +7,7 @@ PATCHVER="${3:-7.3}"
 LINUX_VER="${4:-7.3.9}"
 LINUX_SHA256="${5:-}"
 SKIP_FEEDS_INSTALL="${SKIP_FEEDS_INSTALL:-0}"
+INCLUDE_MIN_LUCI="${INCLUDE_MIN_LUCI:-1}"
 
 export TERM=dumb
 export LC_ALL=C
@@ -51,6 +52,25 @@ upsert_mk_var() {
   fi
 }
 
+upsert_kconfig_val() {
+  local file="$1" sym="$2" val="$3"
+  if grep -q "^${sym}=" "$file" 2>/dev/null; then
+    sed -i "s/^${sym}=.*/${sym}=${val}/" "$file"
+  elif grep -q "^# ${sym} is not set" "$file" 2>/dev/null; then
+    if [ "$val" = "n" ]; then
+      :
+    else
+      sed -i "s/^# ${sym} is not set/${sym}=${val}/" "$file"
+    fi
+  else
+    if [ "$val" = "n" ]; then
+      printf '# %s is not set\n' "$sym" >> "$file"
+    else
+      printf '%s=%s\n' "$sym" "$val" >> "$file"
+    fi
+  fi
+}
+
 # 1. 还原探测期残留注入
 git checkout -- "$QCB_MK" include/kernel-version.mk config/Config-kernel.in "${GEN_DIR}/kernel-${PATCHVER}" 2>/dev/null || true
 
@@ -65,7 +85,7 @@ if [ "$SKIP_FEEDS_INSTALL" != "1" ]; then
   ./scripts/feeds install -a
 fi
 
-# 3. probe 模式写入 7.3.9 槽位、哈希与 generic/kernel-<PATCHVER>
+# 3. probe 模式写入 7.3.9 槽位、哈希、generic/kernel-<PATCHVER> 与临时隔离已知冲突补丁
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
     LINUX_SHA256="$(resolve_linux_sha256 "$LINUX_VER")"
@@ -82,13 +102,17 @@ if [ "$MODE" = "probe" ]; then
     [ -f "${d}/config-${PATCHVER}" ] || [ ! -f "${d}/config-6.18" ] || cp "${d}/config-6.18" "${d}/config-${PATCHVER}"
   done
 
-  # 临时隔离已知冲突的 0349 补丁，先测后续是否还有 .rej 或编译报错
-  SKIP_PATCH="${QCB_DIR}/patches-${PATCHVER}/0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
-  if [ -f "$SKIP_PATCH" ]; then
-    mkdir -p "/tmp/skipped-patches-${PATCHVER}"
-    mv "$SKIP_PATCH" "/tmp/skipped-patches-${PATCHVER}/"
-    log "Temporarily isolated 0349 patch for probe."
-  fi
+  SKIP_PATCHES=(
+    "0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
+    "0350-arm64-dts-qcom-add-AQR-NVMEM-node-for-IPQ9574-RDP433.patch"
+  )
+  mkdir -p "/tmp/skipped-patches-${PATCHVER}"
+  for p in "${SKIP_PATCHES[@]}"; do
+    if [ -f "${QCB_DIR}/patches-${PATCHVER}/${p}" ]; then
+      mv "${QCB_DIR}/patches-${PATCHVER}/${p}" "/tmp/skipped-patches-${PATCHVER}/"
+      log "Temporarily isolated ${p} for probe."
+    fi
+  done
 
   GEN_KERNEL_MK="${GEN_DIR}/kernel-${PATCHVER}"
   if [ ! -f "$GEN_KERNEL_MK" ]; then
@@ -115,9 +139,21 @@ CONFIG_TARGET_qualcommbe=y
 CONFIG_TARGET_qualcommbe_ipq95xx=y
 CONFIG_TARGET_MULTI_PROFILE=n
 CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+CONFIG_KERNEL_WERROR=n
 EOF
 if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/null; then
   echo "CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y" >> .config
+fi
+if [ "$INCLUDE_MIN_LUCI" = "1" ]; then
+  cat <<'EOF' >> .config
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-base=y
+CONFIG_PACKAGE_luci-mod-admin-full=y
+CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+CONFIG_PACKAGE_uhttpd=y
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_libustream-mbedtls=y
+EOF
 fi
 
 log "Running make defconfig (MODE=${MODE})..."
@@ -126,7 +162,9 @@ timeout -k 10 300 make -j1 defconfig < /dev/null > /tmp/defconfig.out 2> /tmp/de
   exit 1
 }
 
-grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS))=|DEVICE_askey_sbe1v1k=' .config || true
+upsert_kconfig_val ".config" "CONFIG_KERNEL_WERROR" "n"
+
+grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|MULTI_PROFILE|PER_DEVICE_ROOTFS)|PACKAGE_(luci|uhttpd|ca-bundle|libustream-mbedtls))=|DEVICE_askey_sbe1v1k=' .config || true
 
 if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost in MODE=${MODE}"
