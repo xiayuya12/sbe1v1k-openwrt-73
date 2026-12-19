@@ -61,20 +61,22 @@ jobs:
           chmod +x ./scripts/prepare-sbe1v1k.sh
           ./scripts/prepare-sbe1v1k.sh "$HOME/openwrt" "$MODE" "$KERNEL_PATCHVER" "$KERNEL_VERSION" "$LINUX_SHA256"
 
-      - name: Cache dl, host tools and toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/openwrt/dl
-            ~/openwrt/staging_dir/host
-            ~/openwrt/staging_dir/hostpkg
-            ~/openwrt/staging_dir/toolchain-*
-            ~/openwrt/build_dir/host
-            ~/openwrt/build_dir/hostpkg
-          key: sbe1v1k-${{ inputs.mode }}-${{ inputs.kernel_patchver }}-${{ inputs.kernel_version }}-${{ runner.os }}-v2
-          restore-keys: |
-            sbe1v1k-${{ inputs.mode }}-${{ inputs.kernel_patchver }}-
-            sbe1v1k-${{ inputs.mode }}-
+            - name: Restore dl, host tools and toolchain
+              id: cache-tc
+              uses: actions/cache/restore@v4
+              with:
+                path: |
+                  ~/openwrt/dl
+                  ~/openwrt/staging_dir/host
+                  ~/openwrt/staging_dir/hostpkg
+                  ~/openwrt/staging_dir/toolchain-*
+                  ~/openwrt/build_dir/host
+                  ~/openwrt/build_dir/hostpkg
+                  ~/openwrt/build_dir/toolchain-*
+                key: sbe1v1k-tc-${{ inputs.mode }}-${{ inputs.kernel_patchver }}-${{ runner.os }}-v3
+                restore-keys: |
+                  sbe1v1k-tc-${{ inputs.mode }}-${{ inputs.kernel_patchver }}-
+                  sbe1v1k-tc-${{ inputs.mode }}-
 
       - name: Staged compile (tools -> toolchain -> kernel -> optional world)
         env:
@@ -110,6 +112,20 @@ jobs:
             make -j"${BUILD_JOBS}" V=s 2>&1 | tee logs/world.log
             ls -lh bin/targets/qualcommbe/ipq95xx/ || true
           fi
+      
+      - name: Save dl, host tools and toolchain (even on kernel failure)
+        if: always() && steps.cache-tc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/openwrt/dl
+            ~/openwrt/staging_dir/host
+            ~/openwrt/staging_dir/hostpkg
+            ~/openwrt/staging_dir/toolchain-*
+            ~/openwrt/build_dir/host
+            ~/openwrt/build_dir/hostpkg
+            ~/openwrt/build_dir/toolchain-*
+          key: ${{ steps.cache-tc.outputs.cache-primary-key }}
 
       - name: Upload firmware artifacts
         if: success() && inputs.stage_only == false
