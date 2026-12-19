@@ -12,10 +12,15 @@ export LC_ALL=C
 
 cd "$WRT_DIR"
 
+log() {
+  echo "[$(date -u '+%H:%M:%S')] $*"
+}
+
 # 1. 隔离 video feed，避免 qt5/qt6 递归依赖污染 Kconfig
 if [ -f feeds.conf.default ]; then
   sed -i '/^[[:space:]]*src-git[[:space:]]\+video[[:space:]]/s/^/# /' feeds.conf.default
 fi
+log "Updating & installing feeds..."
 ./scripts/feeds update -a
 ./scripts/feeds uninstall video >/dev/null 2>&1 || true
 ./scripts/feeds install -a
@@ -56,6 +61,7 @@ resolve_linux_sha256() {
 # 2. 切换 probe 内核槽位并准备 7.3 目录基线
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
+    log "Resolving linux_sha256 for ${LINUX_VER}..."
     LINUX_SHA256="$(resolve_linux_sha256 "$LINUX_VER")"
   elif ! [[ "$LINUX_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
     echo "FATAL: invalid linux_sha256: ${LINUX_SHA256}"
@@ -64,8 +70,12 @@ if [ "$MODE" = "probe" ]; then
     LINUX_SHA256="$(printf '%s' "$LINUX_SHA256" | tr '[:upper:]' '[:lower:]')"
   fi
 
+  log "Patching KERNEL_PATCHVER:=${PATCHVER} (${LINUX_VER})..."
   sed -i "s/^KERNEL_PATCHVER:=.*/KERNEL_PATCHVER:=${PATCHVER}/" "$QCB_MK"
-  grep -q "^KERNEL_PATCHVER:=${PATCHVER}$" "$QCB_MK"
+  grep -q "^KERNEL_PATCHVER:=${PATCHVER}$" "$QCB_MK" || {
+    echo "FATAL: failed to set KERNEL_PATCHVER:=${PATCHVER}"
+    exit 1
+  }
 
   [ -d "${QCB_DIR}/patches-${PATCHVER}" ] || [ ! -d "${QCB_DIR}/patches-6.18" ] || \
     cp -r "${QCB_DIR}/patches-6.18" "${QCB_DIR}/patches-${PATCHVER}"
@@ -78,13 +88,12 @@ if [ "$MODE" = "probe" ]; then
     printf '\nLINUX_KERNEL_HASH-%s:=%s\n' "$LINUX_VER" "$LINUX_SHA256" >> include/kernel-version.mk
   fi
 
-  echo "=== Kernel slot files ==="
-  ls -la include/kernel* "${QCB_DIR}" | grep -E 'kernel|patch|config|Makefile' || true
+  git diff "$QCB_MK" include/kernel-version.mk || true
 fi
 
-# 3. 强制重建 target 元数据，再生成 .config
-rm -rf .config .config.old tmp
-make -j"$(nproc)" prereq >/dev/null 2>&1 || true
+# 3. 只清必要缓存，跳过耗时的全量 prereq
+log "Cleaning target metadata cache and writing .config..."
+rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig*
 
 cat <<'EOF' > .config
 CONFIG_TARGET_qualcommbe=y
@@ -92,15 +101,21 @@ CONFIG_TARGET_qualcommbe_ipq95xx=y
 CONFIG_TARGET_MULTI_PROFILE=n
 CONFIG_TARGET_PER_DEVICE_ROOTFS=y
 CONFIG_PACKAGE_luci=y
+# 关闭内核调试符号，避免正式包体积膨胀
+# CONFIG_KERNEL_DEBUG_KERNEL is not set
+# CONFIG_KERNEL_DEBUG_INFO is not set
+# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
 EOF
 
 if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/null; then
   echo "CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y" >> .config
 fi
 
-make defconfig < /dev/null
+# 4. 带 5 分钟超时的非交互 defconfig（不再调用 menuconfig / olddefconfig）
+log "Running make defconfig (timeout 300s)..."
+timeout -k 10 300 make -j1 defconfig < /dev/null
 
-# 4. 强校验与根因转储
+# 5. 强校验与失败诊断
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
 
@@ -109,7 +124,7 @@ if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "=== tmp/.targetinfo qualcommbe dump ==="
   grep -n -C 5 'qualcommbe' tmp/.targetinfo 2>/dev/null | head -n 60 || true
   echo "=== include/kernel-version.mk tail ==="
-  tail -n 30 include/kernel-version.mk || true
+  tail -n 20 include/kernel-version.mk || true
   exit 1
 fi
 
@@ -117,3 +132,5 @@ if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
   echo "FATAL: CONFIG_TARGET_mediatek=y leaked"
   exit 1
 fi
+
+log "Prepare finished OK."
