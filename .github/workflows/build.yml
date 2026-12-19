@@ -89,6 +89,30 @@ jobs:
           echo "cache-matched-key=${{ steps.cache-tc.outputs.cache-matched-key }}"
           echo "cache-primary-key=${{ steps.cache-tc.outputs.cache-primary-key }}"
 
+      - name: Normalize restored stamp mtimes for CONFIG_AUTOREBUILD
+        run: |
+          cd "$HOME/openwrt"
+          # Cache contents keep their old mtimes, while a fresh checkout is newer.
+          # OpenWrt's rdep checks compare mtimes, so make the restored stamps the
+          # newest files (all with one reference time) before invoking make.
+          ref="$(mktemp)"
+          touch "$ref"
+          for dir in build_dir/host build_dir/hostpkg build_dir/toolchain-* \
+                     staging_dir/host/stamp staging_dir/hostpkg/stamp staging_dir/toolchain-*/stamp; do
+            [ -d "$dir" ] || continue
+            case "$dir" in
+              staging_dir/*)
+                find "$dir" -type f -exec touch -r "$ref" {} +
+                ;;
+              *)
+                find "$dir" -type f \( -name '.prepared*' -o -name '.configured*' \
+                  -o -name '.built*' -o -name '.installed*' \) -exec touch -r "$ref" {} +
+                ;;
+            esac
+          done
+          rm -f "$ref"
+          echo "Normalized restored host/toolchain stamp mtimes to one reference time."
+
       - name: Staged compile (tools -> toolchain -> kernel -> optional world)
         env:
           STAGE_ONLY: ${{ inputs.stage_only }}

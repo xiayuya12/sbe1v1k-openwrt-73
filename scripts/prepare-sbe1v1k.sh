@@ -105,9 +105,15 @@ if [ "$MODE" = "probe" ]; then
   PATCH_DIR="${QCB_DIR}/patches-${PATCHVER}"
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
   SKIP_PATCHES=(
+    # Conflict with the changed 7.3.9 board DT layout / port nodes
     "0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
     "0350-arm64-dts-qcom-add-AQR-NVMEM-node-for-IPQ9574-RDP433.patch"
     "0351-arm64-dts-qcom-Add-label-to-EDMA-port-for-IPQ9574-RD.patch"
+    # Linux 7.3.9 already ships the IPQ6018 PWM binding, driver, DT node and fixes
+    "0400-dt-bindings-pwm-add-IPQ6018-binding.patch"
+    "0401-pwm-driver-for-qualcomm-ipq6018-pwm-block.patch"
+    "0402-arm64-dts-qcom-ipq9574-add-pwm-node.patch"
+    "0403-pwm-fix-period-calculation.patch"
   )
   mkdir -p "$SKIP_DIR"
   BEFORE_LIST="$(mktemp)"
