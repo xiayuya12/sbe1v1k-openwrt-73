@@ -97,21 +97,27 @@ if [ "$MODE" = "probe" ]; then
   git diff "$QCB_MK" include/kernel-version.mk || true
 fi
 
-# 3. 清理旧配置与元数据缓存，先单独验证 qualcommbe DUMP=1
+# 3. 清理旧配置与元数据缓存，带完整变量校验 qualcommbe DUMP=1
 log "Cleaning target metadata cache and probing qualcommbe DUMP=1..."
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig*
 
-if ! make -C "$QCB_DIR" DUMP=1 >/tmp/qcb-dump.out 2>/tmp/qcb-dump.err; then
+if ! make -C "$QCB_DIR" DUMP=1 \
+  TOPDIR="$WRT_DIR" \
+  INCLUDE_DIR="$WRT_DIR/include" \
+  SCRIPT_DIR="$WRT_DIR/scripts" \
+  >/tmp/qcb-dump.out 2>/tmp/qcb-dump.err; then
   echo "FATAL: qualcommbe DUMP=1 failed"
   cat /tmp/qcb-dump.err || true
   exit 1
 fi
-grep -q '^Target: qualcommbe$' /tmp/qcb-dump.out || {
+if ! grep -q '^Target: qualcommbe$' /tmp/qcb-dump.out; then
   echo "FATAL: Target: qualcommbe missing from DUMP=1 output"
   head -n 40 /tmp/qcb-dump.out || true
   exit 1
-}
+fi
+log "qualcommbe DUMP=1 OK."
 
+# 4. 写入最小配置并执行非交互 defconfig 收敛
 cat <<'EOF' > .config
 CONFIG_TARGET_qualcommbe=y
 CONFIG_TARGET_qualcommbe_ipq95xx=y
@@ -128,7 +134,6 @@ if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/nu
   echo "CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y" >> .config
 fi
 
-# 4. 非交互 defconfig 收敛
 log "Running make defconfig (timeout 300s)..."
 timeout -k 10 300 make -j1 defconfig < /dev/null
 
@@ -136,10 +141,10 @@ timeout -k 10 300 make -j1 defconfig < /dev/null
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
 
-grep -q '^CONFIG_TARGET_qualcommbe=y' .config || {
+if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
   exit 1
-}
+fi
 if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
   echo "FATAL: CONFIG_TARGET_mediatek=y leaked"
   exit 1
