@@ -95,20 +95,10 @@ if [ "$MODE" = "probe" ]; then
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 fi
 
-# 3. 仅清元数据缓存（不先跑无 .config 的 prereq），先生成 targetinfo 再校验 qualcommbe
-log "Refreshing targetinfo without triggering menuconfig..."
+# 3. 清理旧配置与缓存（不伪造 tmp/.targetinfo）
+log "Cleaning stale config and metadata caches..."
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
-mkdir -p tmp
 
-make -j"$(nproc)" -C target/linux DUMP=1 \
-  TOPDIR="$WRT_DIR" \
-  INCLUDE_DIR="$WRT_DIR/include" \
-  SCRIPT_DIR="$WRT_DIR/scripts" \
-  > tmp/.targetinfo 2>/tmp/targetinfo.err || true
-
-grep -n -C 4 'Target: qualcommbe' tmp/.targetinfo || true
-
-# 4. 写入最小目标配置并直接 defconfig（不用 olddefconfig 二次报错）
 cat <<'EOF' > .config
 CONFIG_TARGET_qualcommbe=y
 CONFIG_TARGET_qualcommbe_ipq95xx=y
@@ -123,16 +113,14 @@ fi
 log "Running make defconfig (timeout 300s)..."
 timeout -k 10 300 make -j1 defconfig < /dev/null
 
-# 5. 强校验与现场诊断
+# 4. 强校验与现场诊断
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
 
 if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
-  echo "=== /tmp/targetinfo.err ==="
-  tail -n 30 /tmp/targetinfo.err || true
   echo "=== Config-target.in qualcommbe ==="
-  grep -n -C 5 'qualcommbe' config/Config-target.in tmp/.config-target.in 2>/dev/null | head -n 40 || true
+  grep -n -C 8 'qualcommbe' config/Config-target.in include/target.mk 2>/dev/null | head -n 60 || true
   exit 1
 fi
 
