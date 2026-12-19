@@ -78,6 +78,16 @@ copy_slot_if_missing() {
   fi
 }
 
+ensure_kconfig_linux_sym() {
+  local sym="LINUX_${LINUX_VER//./_}"
+  local kconf="config/Config-kernel.in"
+  [ -f "$kconf" ] || return 0
+  if ! grep -q "^config ${sym}\b" "$kconf"; then
+    printf '\nconfig %s\n\tbool\n' "$sym" >> "$kconf"
+    log "Injected missing Kconfig symbol: ${sym}"
+  fi
+}
+
 # 2. 切换 probe 内核槽位
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
@@ -102,6 +112,7 @@ if [ "$MODE" = "probe" ]; then
 
   upsert_mk_var "include/kernel-version.mk" "LINUX_VERSION-${PATCHVER}" "$suffix"
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
+  ensure_kconfig_linux_sym
 fi
 
 # 3. 清理旧缓存并导出合法的 Kconfig target 片段
@@ -116,21 +127,11 @@ if [ -x scripts/target-metadata.pl ]; then
     SCRIPT_DIR="$WRT_DIR/scripts" \
     > tmp/.targetinfo 2>/tmp/targetinfo.err || true
   perl scripts/target-metadata.pl config tmp/.targetinfo > tmp/.config-target.in 2>/tmp/meta-kconfig.err || true
-  echo "=== Kconfig symbol check (qualcommbe) ==="
-  grep -n -C 4 'TARGET_qualcommbe' tmp/.config-target.in 2>/dev/null | head -n 30 || true
 fi
 
-if ! grep -q 'TARGET_qualcommbe' tmp/.config-target.in 2>/dev/null; then
-  echo "FATAL: TARGET_qualcommbe missing from generated target-metadata Kconfig"
-  echo "=== /tmp/targetinfo.err ==="
-  tail -n 20 /tmp/targetinfo.err || true
-  echo "=== /tmp/meta-kconfig.err ==="
-  tail -n 20 /tmp/meta-kconfig.err || true
-  exit 1
-fi
-
-# 4. 写入最小目标配置并跑 defconfig
+# 4. 写入最小目标配置（带 CONFIG_DEVEL=y 绕过 reset if !DEVEL）
 cat <<'EOF' > .config
+CONFIG_DEVEL=y
 CONFIG_TARGET_qualcommbe=y
 CONFIG_TARGET_qualcommbe_ipq95xx=y
 CONFIG_TARGET_MULTI_PROFILE=n
@@ -146,7 +147,7 @@ timeout -k 10 300 make -j1 defconfig < /dev/null
 
 # 5. 强校验
 echo "=== Verified .config target lines ==="
-grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
+grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS))=|DEVICE_askey_sbe1v1k=' .config || true
 
 grep -q '^CONFIG_TARGET_qualcommbe=y' .config || {
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
