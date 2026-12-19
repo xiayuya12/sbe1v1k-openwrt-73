@@ -1,22 +1,29 @@
-name: SBE1V1K 7.3.9 Build
+name: SBE1V1K OpenWrt Build
 
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "baseline (keep 6.18) or probe (force 7.3.9)"
+        type: choice
+        options:
+          - baseline
+          - probe
+        default: baseline
       kernel_version:
-        description: "Target kernel version"
+        description: "Target kernel version (used in probe mode)"
         required: true
         default: "7.3.9"
       kernel_patchver:
-        description: "OpenWrt KERNEL_PATCHVER"
+        description: "OpenWrt KERNEL_PATCHVER (used in probe mode)"
         required: true
         default: "7.3"
       linux_sha256:
-        description: "linux-7.3.9.tar.xz sha256 (optional)"
+        description: "linux-7.3.9.tar.xz sha256 (required in probe mode)"
         required: false
         default: ""
       stage_only:
-        description: "Stop after target/linux/compile to verify kernel first"
+        description: "Stop after target/linux/compile"
         type: boolean
         default: true
 
@@ -41,12 +48,13 @@ jobs:
 
       - name: Prepare isolated feeds & verified .config
         env:
-          KERNEL_VERSION: ${{ inputs.kernel_version }}
+          MODE: ${{ inputs.mode }}
           KERNEL_PATCHVER: ${{ inputs.kernel_patchver }}
+          KERNEL_VERSION: ${{ inputs.kernel_version }}
           LINUX_SHA256: ${{ inputs.linux_sha256 }}
         run: |
           chmod +x ./scripts/prepare-sbe1v1k.sh
-          ./scripts/prepare-sbe1v1k.sh "$HOME/openwrt" "$KERNEL_PATCHVER" "$KERNEL_VERSION" "$LINUX_SHA256"
+          ./scripts/prepare-sbe1v1k.sh "$HOME/openwrt" "$MODE" "$KERNEL_PATCHVER" "$KERNEL_VERSION" "$LINUX_SHA256"
 
       - name: Cache dl, host tools and toolchain
         uses: actions/cache@v4
@@ -58,11 +66,11 @@ jobs:
             ~/openwrt/staging_dir/toolchain-*
             ~/openwrt/build_dir/host
             ~/openwrt/build_dir/hostpkg
-          key: sbe1v1k-qcb-${{ inputs.kernel_patchver }}-${{ runner.os }}-v3
+          key: sbe1v1k-${{ inputs.mode }}-${{ inputs.kernel_version }}-${{ runner.os }}-v1
           restore-keys: |
-            sbe1v1k-qcb-${{ inputs.kernel_patchver }}-${{ runner.os }}-
+            sbe1v1k-${{ inputs.mode }}-
 
-      - name: Staged compile (tools -> toolchain -> kernel)
+      - name: Staged compile (tools -> toolchain -> kernel -> optional world)
         env:
           STAGE_ONLY: ${{ inputs.stage_only }}
         run: |
@@ -81,17 +89,31 @@ jobs:
           make -j"${BUILD_JOBS}" toolchain/compile V=s 2>&1 | tee logs/toolchain.log
 
           echo "[3/3] target/linux/compile (-j${BUILD_JOBS})"
-          make -j"${BUILD_JOBS}" target/linux/compile V=s 2>&1 | tee logs/kernel.log
+          make -j"${BUILD_JOBS}" target/linux/compile V=s 2>&1 | tee logs/kernel.log || {
+            echo "=== .rej patches ==="
+            find target/linux/qualcommbe -name "*.rej" || true
+            tail -n 100 logs/kernel.log
+            exit 1
+          }
 
           if [ "$STAGE_ONLY" != "true" ]; then
+            echo "[4/4] Full firmware build (-j${BUILD_JOBS})"
             make -j"${BUILD_JOBS}" V=s 2>&1 | tee logs/world.log
+            ls -lh bin/targets/qualcommbe/ipq95xx/ || true
           fi
 
-      - name: Upload failure logs & .config
+      - name: Upload firmware artifacts
+        if: success() && inputs.stage_only == false
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbe1v1k-${{ inputs.mode }}-${{ inputs.kernel_version }}-images
+          path: ~/openwrt/bin/targets/qualcommbe/ipq95xx/*
+
+      - name: Upload failure logs & .rej patches
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: sbe1v1k-73-logs
+          name: sbe1v1k-${{ inputs.mode }}-failure-logs
           path: |
             ~/openwrt/.config
             ~/openwrt/logs/*.log
