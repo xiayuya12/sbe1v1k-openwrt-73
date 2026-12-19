@@ -2,7 +2,7 @@
 set -euo pipefail
 
 WRT_DIR="${1:-$HOME/openwrt}"
-MODE="${2:-baseline}"      # baseline = 保留官方 6.18; probe = 硬切 7.3.9 测冲突
+MODE="${2:-probe}"         # baseline = 保留官方 6.18; probe = 硬切 7.3.9 测冲突
 PATCHVER="${3:-7.3}"
 LINUX_VER="${4:-7.3.9}"
 LINUX_SHA256="${5:-}"
@@ -73,10 +73,14 @@ if [ "$MODE" = "probe" ]; then
     exit 1
   }
 
-  # 若上游还没有 patches-7.3，先复制 patches-6.18 作为冲突探测基线
+  # 若上游还没有 patches-7.3 / config-7.3，先从 6.18 复制作为冲突探测基线
   if [ ! -d "${QCB_DIR}/patches-${PATCHVER}" ] && [ -d "${QCB_DIR}/patches-6.18" ]; then
     echo "Copying patches-6.18 -> patches-${PATCHVER} for conflict probe"
     cp -r "${QCB_DIR}/patches-6.18" "${QCB_DIR}/patches-${PATCHVER}"
+  fi
+  if [ ! -f "${QCB_DIR}/config-${PATCHVER}" ] && [ -f "${QCB_DIR}/config-6.18" ]; then
+    echo "Copying config-6.18 -> config-${PATCHVER} for conflict probe"
+    cp "${QCB_DIR}/config-6.18" "${QCB_DIR}/config-${PATCHVER}"
   fi
 
   # 写入目标内核哈希
@@ -85,6 +89,11 @@ if [ "$MODE" = "probe" ]; then
   else
     printf '\nLINUX_KERNEL_HASH-%s:=%s\n' "$LINUX_VER" "$LINUX_SHA256" >> include/kernel-version.mk
   fi
+
+  # 清理 target 缓存，确保 Kconfig 重新扫描 qualcommbe 的 KERNEL_PATCHVER
+  rm -rf tmp/info tmp/.targetinfo tmp/.kconfig*
+
+  echo "=== Probe diff ==="
   git diff "$QCB_MK" include/kernel-version.mk || true
 else
   echo "=== [BASELINE MODE] Keeping upstream snapshot KERNEL_PATCHVER ==="
@@ -110,16 +119,21 @@ if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/nu
   echo "CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y" >> .config
 fi
 
-make defconfig
+make olddefconfig
 
-# 5. 无 Broken pipe 强校验
+# 5. 无 Broken pipe 强校验与失败诊断
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS)=|DEVICE_askey_sbe1v1k=' .config || true
 
-grep -q '^CONFIG_TARGET_qualcommbe=y' .config || {
-  echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
+if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
+  echo "FATAL: CONFIG_TARGET_qualcommbe dropped by Kconfig after olddefconfig"
+  echo "=== qualcommbe files ==="
+  ls -la "$QCB_DIR" || true
+  echo "=== tmp/.targetinfo match ==="
+  grep -nE 'qualcommbe|KERNEL_PATCHVER' tmp/.targetinfo 2>/dev/null | head -n 40 || true
   exit 1
-}
+fi
+
 if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
   echo "FATAL: CONFIG_TARGET_mediatek=y leaked"
   exit 1
