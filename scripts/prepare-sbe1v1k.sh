@@ -131,6 +131,28 @@ if [ "$MODE" = "probe" ]; then
   grep -qF 'AUTOLOAD:=$(call AutoLoad,09,sha3)' "$CRYPTO_KMOD_MK" \
     || { echo "FATAL: kmod-crypto-sha3 AUTOLOAD was not updated"; exit 1; }
 
+  # Linux 7.3.9 removed crypto/ghash-generic.ko; arm64 provides ghash-ce.ko.
+  if grep -qF 'FILES:=$(LINUX_DIR)/crypto/ghash-generic.ko' "$CRYPTO_KMOD_MK"; then
+    sed -i \
+      -e 's#FILES:=$(LINUX_DIR)/crypto/ghash-generic\.ko#FILES:=$(LINUX_DIR)/arch/arm64/crypto/ghash-ce.ko#' \
+      -e 's#AUTOLOAD:=$(call AutoLoad,09,ghash-generic)#AUTOLOAD:=$(call AutoLoad,09,ghash-ce)#' \
+      "$CRYPTO_KMOD_MK"
+    log "Updated kmod-crypto-ghash to the arm64 ghash-ce module for Linux ${LINUX_VER}."
+  fi
+  grep -qF 'FILES:=$(LINUX_DIR)/arch/arm64/crypto/ghash-ce.ko' "$CRYPTO_KMOD_MK" \
+    || { echo "FATAL: kmod-crypto-ghash FILES was not updated"; exit 1; }
+  grep -qF 'AUTOLOAD:=$(call AutoLoad,09,ghash-ce)' "$CRYPTO_KMOD_MK" \
+    || { echo "FATAL: kmod-crypto-ghash AUTOLOAD was not updated"; exit 1; }
+
+  # Linux 7.3.9 moved michael_mic into cfg80211 and dropped the separate
+  # crypto module. Remove the stale mac80211 dependency so it is not selected
+  # or packaged in probe mode.
+  ATH_MK="package/kernel/mac80211/ath.mk"
+  if grep -qF 'kmod-crypto-michael-mic' "$ATH_MK" 2>/dev/null; then
+    sed -i 's/[[:space:]]+kmod-crypto-michael-mic//g' "$ATH_MK"
+    log "Dropped obsolete kmod-crypto-michael-mic dependency from mac80211 ath.mk."
+  fi
+
   PATCH_DIR="${QCB_DIR}/patches-${PATCHVER}"
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
   SKIP_PATCHES=(
@@ -225,6 +247,15 @@ timeout -k 10 300 make -j1 defconfig < /dev/null > /tmp/defconfig.out 2> /tmp/de
 }
 
 upsert_kconfig_val ".config" "CONFIG_KERNEL_WERROR" "n"
+
+if [ "$MODE" = "probe" ] && grep -q '^CONFIG_PACKAGE_kmod-crypto-michael-mic=y' .config; then
+  log "Disabling obsolete CONFIG_PACKAGE_kmod-crypto-michael-mic for Linux ${LINUX_VER}."
+  upsert_kconfig_val ".config" "CONFIG_PACKAGE_kmod-crypto-michael-mic" "n"
+fi
+if [ "$MODE" = "probe" ] && grep -q '^CONFIG_PACKAGE_kmod-crypto-michael-mic=y' .config; then
+  echo "FATAL: obsolete CONFIG_PACKAGE_kmod-crypto-michael-mic is still selected"
+  exit 1
+fi
 
 grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|MULTI_PROFILE|PER_DEVICE_ROOTFS)|PACKAGE_(luci|uhttpd|ca-bundle|libustream-mbedtls))=|DEVICE_askey_sbe1v1k=' .config || true
 
