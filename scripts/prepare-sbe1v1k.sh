@@ -115,6 +115,20 @@ if [ "$MODE" = "probe" ]; then
     log "Enabled generic hack ${p} for ${PATCHVER}."
   done
 
+  # mac80211 backports provide their own cfg80211, but still need the
+  # ieee80211_ptr field in struct net_device. OpenWrt's pending patch 731 adds
+  # CONFIG_CFG80211_HEADERS for exactly this case; generic/config-6.18
+  # already enables it.
+  GEN_PENDING_DIR="${GEN_DIR}/pending-${PATCHVER}"
+  mkdir -p "$GEN_PENDING_DIR"
+  p="731-net-permit-ieee80211_ptr-even-with-no-CFG82111-suppo.patch"
+  if [ ! -f "${GEN_DIR}/pending-6.18/${p}" ]; then
+    echo "FATAL: missing generic pending prerequisite: ${GEN_DIR}/pending-6.18/${p}"
+    exit 1
+  fi
+  cp -f "${GEN_DIR}/pending-6.18/${p}" "${GEN_PENDING_DIR}/${p}"
+  log "Enabled generic pending patch ${p} for ${PATCHVER}."
+
   # Linux 7.3 renamed crypto/sha3_generic.ko to crypto/sha3.ko and split out
   # lib/crypto/libsha3.ko. Update the 6.18-era kmod file list so packaging sees
   # the real modules and autoloads the right one.
