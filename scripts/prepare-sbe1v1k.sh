@@ -2,10 +2,11 @@
 set -euo pipefail
 
 WRT_DIR="${1:-$HOME/openwrt}"
-MODE="${2:-probe}"         # baseline = 6.18 基线; probe = 7.3.9 硬适配探测
+MODE="${2:-probe}"                  # baseline = 6.18 基线; probe = 7.3.9 硬适配探测
 PATCHVER="${3:-7.3}"
 LINUX_VER="${4:-7.3.9}"
 LINUX_SHA256="${5:-}"
+SKIP_FEEDS_INSTALL="${SKIP_FEEDS_INSTALL:-0}"
 
 export TERM=dumb
 export LC_ALL=C
@@ -30,9 +31,11 @@ resolve_linux_sha256() {
     "https://cdn.kernel.org/pub/linux/kernel/v${major}.x/sha256sums.asc"
     "https://mirrors.edge.kernel.org/pub/linux/kernel/v${major}.x/sha256sums.asc"
   )
+
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' RETURN
   sum_file="$tmp_dir/sha256sums.asc"
+
   for url in "${urls[@]}"; do
     if curl -fsSL --retry 3 --connect-timeout 15 "$url" -o "$sum_file" 2>/dev/null; then
       hash="$(awk -v f="$tar_name" '$2 == f {print tolower($1); exit}' "$sum_file")"
@@ -55,16 +58,23 @@ upsert_mk_var() {
   fi
 }
 
-# 1. 还原此前脚本可能改脏的树内文件，并完整恢复 feeds 索引
+# 1. 还原此前探测脚本可能留下的树内改动
 git checkout -- "$QCB_MK" include/kernel-version.mk config/Config-kernel.in 2>/dev/null || true
+
+# 2. 更新 feeds（可设 SKIP_FEEDS_INSTALL=1 跳过全量重装刷屏）
 if [ -f feeds.conf.default ]; then
   sed -i '/^[[:space:]]*src-git[[:space:]]\+video[[:space:]]/s/^/# /' feeds.conf.default
 fi
-log "Updating & installing full feeds (avoiding partial-feed missing deps)..."
-./scripts/feeds update -a
-./scripts/feeds install -a
+if [ "$SKIP_FEEDS_INSTALL" != "1" ]; then
+  log "Updating & installing feeds..."
+  ./scripts/feeds update -a
+  ./scripts/feeds uninstall video >/dev/null 2>&1 || true
+  ./scripts/feeds install -a
+else
+  log "Skipping feeds install (SKIP_FEEDS_INSTALL=1)."
+fi
 
-# 2. probe 模式写入 7.3.9 槽位与哈希
+# 3. probe 模式切换 7.3.9 槽位与哈希
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
     LINUX_SHA256="$(resolve_linux_sha256 "$LINUX_VER")"
@@ -86,7 +96,7 @@ if [ "$MODE" = "probe" ]; then
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 fi
 
-# 3. 清理配置与缓存，生成最小 .config 并跑带超时的 defconfig
+# 4. 清理旧配置与元数据缓存，先写最小种子 .config
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
 cat <<'EOF' > .config
 CONFIG_DEVEL=y
@@ -99,16 +109,24 @@ if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/nu
   echo "CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y" >> .config
 fi
 
-log "Running make defconfig (timeout 300s)..."
-timeout -k 10 300 make -j1 defconfig < /dev/null
+# 5. 优先用 olddefconfig 保留种子选择；若仍丢 target 再跑 defconfig 对比
+log "Running make olddefconfig (timeout 300s)..."
+if ! timeout -k 10 300 make -j1 olddefconfig < /dev/null; then
+  log "olddefconfig returned non-zero; falling back to defconfig..."
+  timeout -k 10 300 make -j1 defconfig < /dev/null
+fi
 
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS))=|DEVICE_askey_sbe1v1k=' .config || true
 
 if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
-  echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
-  echo "=== Target symbols in tmp/.config-target.in ==="
-  grep -n 'config TARGET_qualcommbe' tmp/.config-target.in 2>/dev/null || true
+  echo "FATAL: CONFIG_TARGET_qualcommbe lost after config convergence"
+  echo "=== qualcommbe Makefile head ==="
+  head -n 25 "$QCB_MK" || true
+  echo "=== kernel-version.mk tail ==="
+  tail -n 15 include/kernel-version.mk || true
+  echo "=== Kconfig files matching TARGET_qualcommbe ==="
+  grep -rn 'TARGET_qualcommbe' config/ tmp/ 2>/dev/null | head -n 20 || true
   exit 1
 fi
 
