@@ -104,9 +104,10 @@ if [ "$MODE" = "probe" ]; then
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 fi
 
-# 3. 清理旧缓存并先测 qualcommbe DUMP=1
+# 3. 清理旧缓存并单独验证 qualcommbe DUMP=1
 log "Cleaning stale config and metadata caches..."
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
+mkdir -p tmp
 
 make -j"$(nproc)" -C "$QCB_DIR" DUMP=1 \
   TOPDIR="$WRT_DIR" \
@@ -128,16 +129,7 @@ fi
 
 grep -E '^(Target:|Linux-Version:|Linux-Release:)' /tmp/qcb-targetinfo || true
 
-# 4. 尝试让顶层重建 tmp/.targetinfo（不触发 menuconfig）
-log "Rebuilding top-level tmp/.targetinfo..."
-timeout -k 10 180 make -j"$(nproc)" tmp/.targetinfo < /dev/null 2>/tmp/top-targetinfo.err || true
-if [ -f tmp/.targetinfo ] && [ -x scripts/target-metadata.pl ]; then
-  perl scripts/target-metadata.pl config tmp/.targetinfo > tmp/.config-target.in 2>/dev/null || true
-  echo "=== tmp/.config-target.in TARGET_qualcommbe ==="
-  grep -n -C 4 'config TARGET_qualcommbe\b' tmp/.config-target.in || true
-fi
-
-# 5. 写入最小目标配置并跑 defconfig
+# 4. 写入最小目标配置并先跑一次 scripts/config/conf 校验（不调顶层 tmp/.targetinfo）
 cat <<'EOF' > .config
 CONFIG_DEVEL=y
 CONFIG_TARGET_qualcommbe=y
@@ -153,14 +145,14 @@ fi
 log "Running make defconfig (timeout 300s)..."
 timeout -k 10 300 make -j1 defconfig < /dev/null
 
-# 6. 强校验
+# 5. 强校验
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS))=|DEVICE_askey_sbe1v1k=' .config || true
 
 if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
-  echo "=== /tmp/top-targetinfo.err tail ==="
-  tail -n 20 /tmp/top-targetinfo.err || true
+  echo "=== Check qualcommbe in target/linux/*/Makefile ==="
+  grep -n 'KERNEL_PATCHVER' target/linux/*/Makefile | head -n 30 || true
   exit 1
 fi
 if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
