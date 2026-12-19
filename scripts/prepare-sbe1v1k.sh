@@ -78,19 +78,7 @@ copy_slot_if_missing() {
   fi
 }
 
-ensure_kconfig_linux_syms() {
-  local kconf="config/Config-kernel.in"
-  [ -f "$kconf" ] || return 0
-  for ver in "$PATCHVER" "$LINUX_VER"; do
-    local sym="LINUX_${ver//./_}"
-    if ! grep -q "^config ${sym}\b" "$kconf"; then
-      printf '\nconfig %s\n\tbool\n' "$sym" >> "$kconf"
-      log "Injected missing Kconfig symbol: ${sym}"
-    fi
-  done
-}
-
-# 2. 切换 probe 内核槽位
+# 2. 切换 probe 内核槽位（不向 Config-kernel.in 注入空 bool 符号）
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
     log "Resolving linux_sha256 for ${LINUX_VER}..."
@@ -114,14 +102,13 @@ if [ "$MODE" = "probe" ]; then
 
   upsert_mk_var "include/kernel-version.mk" "LINUX_VERSION-${PATCHVER}" "$suffix"
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
-  ensure_kconfig_linux_syms
 fi
 
-# 3. 清理旧缓存并重建 conf 工具（不先跑无 .config 的 prereq）
+# 3. 清理旧配置与缓存（保留 tmp 目录结构由 make 自行维护）
 log "Cleaning stale config and metadata caches..."
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
-mkdir -p tmp
 
+# 4. 写入最小目标配置并跑 defconfig
 cat <<'EOF' > .config
 CONFIG_DEVEL=y
 CONFIG_TARGET_qualcommbe=y
@@ -137,16 +124,25 @@ fi
 log "Running make defconfig (timeout 300s)..."
 timeout -k 10 300 make -j1 defconfig < /dev/null
 
-# 4. 强校验 + 失败时直接打印 Kconfig 定义块定位不可选原因
+# 5. 强校验 + 隔离 dump 诊断
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS))=|DEVICE_askey_sbe1v1k=' .config || true
 
 if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
-  echo "=== config/Config-target.in around TARGET_qualcommbe ==="
-  grep -n -C 8 'config TARGET_qualcommbe' config/Config-target.in 2>/dev/null || true
-  echo "=== LINUX_7_3 / LINUX_7_3_9 in Config-kernel.in ==="
-  grep -n -C 2 'LINUX_7_3' config/Config-kernel.in 2>/dev/null || true
+  echo "=== tmp/.config-target.in qualcommbe ==="
+  grep -n -C 5 'qualcommbe' tmp/.config-target.in 2>/dev/null | head -n 50 || true
+  if [ -x scripts/target-metadata.pl ]; then
+    make -j"$(nproc)" -C "$QCB_DIR" DUMP=1 \
+      TOPDIR="$WRT_DIR" \
+      INCLUDE_DIR="$WRT_DIR/include" \
+      SCRIPT_DIR="$WRT_DIR/scripts" \
+      > /tmp/qcb-targetinfo 2>/tmp/qcb-targetinfo.err || true
+    echo "=== /tmp/qcb-targetinfo head ==="
+    head -n 30 /tmp/qcb-targetinfo || true
+    echo "=== /tmp/qcb-targetinfo.err tail ==="
+    tail -n 20 /tmp/qcb-targetinfo.err || true
+  fi
   exit 1
 fi
 
