@@ -20,10 +20,10 @@ QCB_MK="${QCB_DIR}/Makefile"
 GEN_DIR="target/linux/generic"
 [ -f "$QCB_MK" ] || { echo "FATAL: missing $QCB_MK"; exit 1; }
 
-# 1. 还原此前探测脚本可能留下的树内改动，避免重复注入
+# 1. 还原此前探测脚本可能留下的树内改动
 git checkout -- "$QCB_MK" include/kernel-version.mk config/Config-kernel.in 2>/dev/null || true
 
-# 2. Feeds 隔离（可设 SKIP_FEEDS_INSTALL=1 跳过 telephony 刷屏）
+# 2. Feeds 隔离
 if [ -f feeds.conf.default ]; then
   sed -i '/^[[:space:]]*src-git[[:space:]]\+video[[:space:]]/s/^/# /' feeds.conf.default
 fi
@@ -70,8 +70,8 @@ if [ "$MODE" = "probe" ]; then
   fi
 fi
 
-# 4. 写最小种子 .config，并用 conf --olddefconfig 快检（不走 toplevel menuconfig）
-rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
+# 4. 写最小种子 .config，并检查 Config.in 引用的元数据文件
+rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig*
 cat <<'EOF' > .config
 CONFIG_DEVEL=y
 CONFIG_TARGET_qualcommbe=y
@@ -83,23 +83,23 @@ if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/nu
   echo "CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y" >> .config
 fi
 
+echo "=== tmp/.config-*.in status ==="
+ls -la tmp/.config-*.in 2>/dev/null || echo "NO tmp/.config-*.in files"
+
 make -j"$(nproc)" -C scripts/config conf >/dev/null
 
 log "Running conf --olddefconfig (timeout 60s, no menuconfig)..."
 if ! timeout -k 10 60 env TOPDIR="$WRT_DIR" KCONFIG_CONFIG="$WRT_DIR/.config" \
   ./scripts/config/conf --olddefconfig Config.in < /dev/null > /tmp/conf-olddef.out 2> /tmp/conf-olddef.err; then
   echo "FATAL: conf --olddefconfig failed"
-  tail -n 40 /tmp/conf-olddef.err || true
+  echo "=== /tmp/conf-olddef.out ==="
+  cat /tmp/conf-olddef.out || true
+  echo "=== /tmp/conf-olddef.err ==="
+  cat /tmp/conf-olddef.err || true
   exit 1
 fi
 
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS))=|DEVICE_askey_sbe1v1k=' .config || true
-
-if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
-  echo "FATAL: CONFIG_TARGET_qualcommbe lost after conf --olddefconfig"
-  grep -n -A 20 'prompt "Target System"' tmp/.config-target.in 2>/dev/null || true
-  exit 1
-fi
-
+grep -q '^CONFIG_TARGET_qualcommbe=y' .config
 log "Prepare finished OK."
