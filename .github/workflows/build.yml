@@ -9,7 +9,7 @@ on:
         options:
           - baseline
           - probe
-        default: baseline
+        default: probe 
       kernel_version:
         description: "Target kernel version (used in probe mode)"
         required: true
