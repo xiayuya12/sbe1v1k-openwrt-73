@@ -1,4 +1,4 @@
-name: SBE1V1K OpenWrt Build
+name: SBE1V1K 7.3.9 Build
 
 on:
   workflow_dispatch:
@@ -100,7 +100,7 @@ jobs:
           echo "[3/3] target/linux/compile (-j${BUILD_JOBS})"
           make -j"${BUILD_JOBS}" target/linux/compile V=s 2>&1 | tee logs/kernel.log || {
             echo "=== .rej patches ==="
-            find target/linux/qualcommbe target/linux/generic -name "*.rej" 2>/dev/null || true
+            find build_dir target/linux -name "*.rej" 2>/dev/null || true
             tail -n 100 logs/kernel.log
             exit 1
           }
@@ -118,14 +118,18 @@ jobs:
           name: sbe1v1k-${{ inputs.mode }}-${{ inputs.kernel_version }}-images
           path: ~/openwrt/bin/targets/qualcommbe/ipq95xx/*
 
+      - name: Collect .rej & .config before upload
+        if: failure()
+        run: |
+          mkdir -p "$HOME/openwrt/logs/rej"
+          find "$HOME/openwrt/build_dir" "$HOME/openwrt/target/linux" -name "*.rej" -exec cp --parents {} "$HOME/openwrt/logs/rej/" \; 2>/dev/null || true
+          cp -f "$HOME/openwrt/.config" "$HOME/openwrt/logs/dot-config.txt" 2>/dev/null || true
+
       - name: Upload failure logs & .rej patches
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: sbe1v1k-${{ inputs.mode }}-failure-logs
           path: |
-            ~/openwrt/.config
-            ~/openwrt/logs/*.log
-            ~/openwrt/target/linux/qualcommbe/**/*.rej
-            ~/openwrt/target/linux/generic/**/*.rej
+            ~/openwrt/logs/**/*
           if-no-files-found: ignore
