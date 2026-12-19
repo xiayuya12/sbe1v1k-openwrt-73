@@ -2,7 +2,7 @@
 set -euo pipefail
 
 WRT_DIR="${1:-$HOME/openwrt}"
-MODE="${2:-baseline}"               # baseline = 6.18 种子对照; probe = 7.3.9 槽位探测
+MODE="${2:-baseline}"               # baseline = 6.18 基线; probe = 7.3.9 探针
 PATCHVER="${3:-7.3}"
 LINUX_VER="${4:-7.3.9}"
 LINUX_SHA256="${5:-}"
@@ -54,7 +54,7 @@ upsert_mk_var() {
 # 1. 还原探测期残留注入
 git checkout -- "$QCB_MK" include/kernel-version.mk config/Config-kernel.in "${GEN_DIR}/kernel-${PATCHVER}" 2>/dev/null || true
 
-# 2. Feeds（可设 SKIP_FEEDS_INSTALL=1 跳过刷屏）
+# 2. Feeds（调试期可勾 skip_feeds_install=true 加速）
 if [ -f feeds.conf.default ]; then
   sed -i '/^[[:space:]]*src-git[[:space:]]\+video[[:space:]]/s/^/# /' feeds.conf.default
 fi
@@ -82,6 +82,14 @@ if [ "$MODE" = "probe" ]; then
     [ -f "${d}/config-${PATCHVER}" ] || [ ! -f "${d}/config-6.18" ] || cp "${d}/config-6.18" "${d}/config-${PATCHVER}"
   done
 
+  # 临时隔离已知冲突的 0349 补丁，先测后续是否还有 .rej 或编译报错
+  SKIP_PATCH="${QCB_DIR}/patches-${PATCHVER}/0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
+  if [ -f "$SKIP_PATCH" ]; then
+    mkdir -p "/tmp/skipped-patches-${PATCHVER}"
+    mv "$SKIP_PATCH" "/tmp/skipped-patches-${PATCHVER}/"
+    log "Temporarily isolated 0349 patch for probe."
+  fi
+
   GEN_KERNEL_MK="${GEN_DIR}/kernel-${PATCHVER}"
   if [ ! -f "$GEN_KERNEL_MK" ]; then
     if [ -f "${GEN_DIR}/kernel-6.18" ]; then
@@ -93,7 +101,6 @@ if [ "$MODE" = "probe" ]; then
 
   upsert_mk_var "$GEN_KERNEL_MK" "LINUX_VERSION-${PATCHVER}" "$suffix"
   upsert_mk_var "$GEN_KERNEL_MK" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
-
   upsert_mk_var "include/kernel-version.mk" "LINUX_VERSION-${PATCHVER}" "$suffix"
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 
@@ -119,19 +126,10 @@ timeout -k 10 300 make -j1 defconfig < /dev/null > /tmp/defconfig.out 2> /tmp/de
   exit 1
 }
 
-if [ "$MODE" = "baseline" ]; then
-  cp .config /tmp/base.config
-fi
-
 grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS))=|DEVICE_askey_sbe1v1k=' .config || true
 
 if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost in MODE=${MODE}"
-  if [ -f /tmp/base.config ]; then
-    echo "=== diff vs /tmp/base.config ==="
-    diff -u /tmp/base.config .config | grep -E '^[+-]CONFIG_(TARGET_|KERNEL|LINUX)' | head -n 40 || true
-  fi
-  echo "=== /tmp/defconfig.err ==="
   tail -n 30 /tmp/defconfig.err || true
   exit 1
 fi
