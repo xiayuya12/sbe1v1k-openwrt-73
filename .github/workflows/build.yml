@@ -54,6 +54,12 @@ jobs:
       - name: Clone official OpenWrt Snapshot
         run: |
           git clone --depth=1 https://git.openwrt.org/openwrt/openwrt.git "$HOME/openwrt"
+          # OpenWrt hashes source paths and mtimes into PKG_FILES_MD5, which is
+          # part of HOST_STAMP_PREPARED. A fresh clone must therefore get stable
+          # mtimes, otherwise every restored host-tool stamp gets a new name.
+          find "$HOME/openwrt" -path "$HOME/openwrt/.git" -prune -o \
+            -exec touch -h -d '2000-01-01 00:00:00 UTC' {} +
+          echo "Normalized OpenWrt checkout mtimes for deterministic host stamp names."
 
       - name: Prepare isolated feeds & verified .config
         env:
@@ -78,10 +84,9 @@ jobs:
             ~/openwrt/build_dir/host
             ~/openwrt/build_dir/hostpkg
             ~/openwrt/build_dir/toolchain-*
-          key: sbe1v1k-tc-${{ inputs.mode }}-${{ inputs.kernel_patchver }}-${{ runner.os }}-v3
+          key: sbe1v1k-tc-${{ inputs.mode }}-${{ inputs.kernel_patchver }}-${{ runner.os }}-mtime-v4
           restore-keys: |
-            sbe1v1k-tc-${{ inputs.mode }}-${{ inputs.kernel_patchver }}-
-            sbe1v1k-tc-${{ inputs.mode }}-
+            sbe1v1k-tc-${{ inputs.mode }}-${{ inputs.kernel_patchver }}-${{ runner.os }}-mtime-
 
       - name: Report cache restore result
         run: |
@@ -92,7 +97,7 @@ jobs:
       - name: Normalize restored stamp mtimes for CONFIG_AUTOREBUILD
         run: |
           cd "$HOME/openwrt"
-          # Cache contents keep their old mtimes, while a fresh checkout is newer.
+          # Cache contents keep their old mtimes, while generated files can be newer.
           # OpenWrt's rdep checks compare mtimes, so make the restored stamps the
           # newest files (all with one reference time) before invoking make.
           ref="$(mktemp)"
