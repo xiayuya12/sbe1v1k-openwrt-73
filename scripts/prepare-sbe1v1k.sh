@@ -145,6 +145,35 @@ if [ "$MODE" = "probe" ]; then
   grep -qF 'AUTOLOAD:=$(call AutoLoad,09,sha3)' "$CRYPTO_KMOD_MK" \
     || { echo "FATAL: kmod-crypto-sha3 AUTOLOAD was not updated"; exit 1; }
 
+  # OpenWrt's cfg80211 sysfs MAC-address change patch calls mac_pton(), whose
+  # declaration moved to linux/hex.h in Linux 7.3. Add the include after the
+  # existing 120-* patch so backports-7.2 builds against the 7.3.9 headers.
+  MAC80211_SUBSYS_PATCHES="package/kernel/mac80211/patches/subsys"
+  if [ ! -d "$MAC80211_SUBSYS_PATCHES" ]; then
+    echo "FATAL: missing ${MAC80211_SUBSYS_PATCHES}"
+    exit 1
+  fi
+  cat > "${MAC80211_SUBSYS_PATCHES}/121-cfg80211-include-linux-hex-for-mac-pton.patch" <<'MAC80211_HEX_PATCH'
+From: OpenWrt build compatibility <noreply@localhost>
+Subject: [PATCH] wifi: cfg80211: include linux/hex.h for mac_pton
+
+Linux 7.3 moved the mac_pton() declaration to linux/hex.h. OpenWrt's
+sysfs MAC address change support calls it, so include the header
+explicitly.
+
+--- a/net/wireless/sysfs.c
++++ b/net/wireless/sysfs.c
+@@ -11,6 +11,7 @@
+ #include <linux/device.h>
+ #include <linux/module.h>
+ #include <linux/netdevice.h>
++#include <linux/hex.h>
+ #include <linux/nl80211.h>
+ #include <linux/rtnetlink.h>
+ #include <net/cfg80211.h>
+MAC80211_HEX_PATCH
+  log "Added mac80211 compatibility patch for mac_pton on Linux ${LINUX_VER}."
+
   # Linux 7.3.9 removed crypto/ghash-generic.ko; arm64 provides ghash-ce.ko.
   if grep -qF 'FILES:=$(LINUX_DIR)/crypto/ghash-generic.ko' "$CRYPTO_KMOD_MK"; then
     sed -i \
