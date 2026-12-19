@@ -78,7 +78,7 @@ copy_slot_if_missing() {
   fi
 }
 
-# 2. 切换 probe 内核槽位（不向 Config-kernel.in 注入空 bool 符号）
+# 2. 切换 probe 内核槽位
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
     log "Resolving linux_sha256 for ${LINUX_VER}..."
@@ -104,9 +104,31 @@ if [ "$MODE" = "probe" ]; then
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 fi
 
-# 3. 清理旧配置与缓存（保留 tmp 目录结构由 make 自行维护）
+# 3. 清理旧缓存并先验 DUMP=1 的 Linux-Version 是否已展开
 log "Cleaning stale config and metadata caches..."
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
+
+make -j"$(nproc)" -C "$QCB_DIR" DUMP=1 \
+  TOPDIR="$WRT_DIR" \
+  INCLUDE_DIR="$WRT_DIR/include" \
+  SCRIPT_DIR="$WRT_DIR/scripts" \
+  > /tmp/qcb-targetinfo 2>/tmp/qcb-targetinfo.err || true
+
+echo "=== qualcommbe dumpinfo kernel lines ==="
+grep -E '^(Target:|Linux-Version:|Linux-Release:)' /tmp/qcb-targetinfo || true
+
+if grep -q 'Linux-Version: <LINUX_VERSION>' /tmp/qcb-targetinfo; then
+  log "Detected unexpanded <LINUX_VERSION> in probe mode; injecting fallback LINUX_VERSION in ${QCB_MK}..."
+  if [ "$MODE" = "probe" ] && ! grep -q '^LINUX_VERSION:=' "$QCB_MK"; then
+    sed -i "/^include \$(INCLUDE_DIR)\/target\.mk/a LINUX_VERSION:=${LINUX_VER}" "$QCB_MK"
+    make -j"$(nproc)" -C "$QCB_DIR" DUMP=1 \
+      TOPDIR="$WRT_DIR" \
+      INCLUDE_DIR="$WRT_DIR/include" \
+      SCRIPT_DIR="$WRT_DIR/scripts" \
+      > /tmp/qcb-targetinfo 2>/tmp/qcb-targetinfo.err || true
+    grep -E '^(Target:|Linux-Version:|Linux-Release:)' /tmp/qcb-targetinfo || true
+  fi
+fi
 
 # 4. 写入最小目标配置并跑 defconfig
 cat <<'EOF' > .config
@@ -124,28 +146,14 @@ fi
 log "Running make defconfig (timeout 300s)..."
 timeout -k 10 300 make -j1 defconfig < /dev/null
 
-# 5. 强校验 + 隔离 dump 诊断
+# 5. 强校验
 echo "=== Verified .config target lines ==="
 grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_ROOTFS))=|DEVICE_askey_sbe1v1k=' .config || true
 
 if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
-  echo "=== tmp/.config-target.in qualcommbe ==="
-  grep -n -C 5 'qualcommbe' tmp/.config-target.in 2>/dev/null | head -n 50 || true
-  if [ -x scripts/target-metadata.pl ]; then
-    make -j"$(nproc)" -C "$QCB_DIR" DUMP=1 \
-      TOPDIR="$WRT_DIR" \
-      INCLUDE_DIR="$WRT_DIR/include" \
-      SCRIPT_DIR="$WRT_DIR/scripts" \
-      > /tmp/qcb-targetinfo 2>/tmp/qcb-targetinfo.err || true
-    echo "=== /tmp/qcb-targetinfo head ==="
-    head -n 30 /tmp/qcb-targetinfo || true
-    echo "=== /tmp/qcb-targetinfo.err tail ==="
-    tail -n 20 /tmp/qcb-targetinfo.err || true
-  fi
   exit 1
 fi
-
 if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
   echo "FATAL: CONFIG_TARGET_mediatek=y leaked"
   exit 1
