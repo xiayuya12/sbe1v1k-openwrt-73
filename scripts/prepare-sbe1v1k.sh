@@ -27,6 +27,7 @@ log "Updating & installing feeds..."
 
 QCB_DIR="target/linux/qualcommbe"
 QCB_MK="${QCB_DIR}/Makefile"
+GEN_DIR="target/linux/generic"
 [ -f "$QCB_MK" ] || { echo "FATAL: missing $QCB_MK"; exit 1; }
 
 resolve_linux_sha256() {
@@ -67,7 +68,17 @@ upsert_mk_var() {
   fi
 }
 
-# 2. 切换 probe 内核槽位
+copy_slot_if_missing() {
+  local base_dir="$1" src_ver="$2" dst_ver="$3"
+  if [ ! -d "${base_dir}/patches-${dst_ver}" ] && [ -d "${base_dir}/patches-${src_ver}" ]; then
+    cp -r "${base_dir}/patches-${src_ver}" "${base_dir}/patches-${dst_ver}"
+  fi
+  if [ ! -f "${base_dir}/config-${dst_ver}" ] && [ -f "${base_dir}/config-${src_ver}" ]; then
+    cp "${base_dir}/config-${src_ver}" "${base_dir}/config-${dst_ver}"
+  fi
+}
+
+# 2. 切换 probe 内核槽位（补齐 qualcommbe 与 generic 的 7.3 槽位）
 if [ "$MODE" = "probe" ]; then
   if [ -z "$LINUX_SHA256" ]; then
     log "Resolving linux_sha256 for ${LINUX_VER}..."
@@ -86,18 +97,24 @@ if [ "$MODE" = "probe" ]; then
   sed -i "s/^KERNEL_PATCHVER:=.*/KERNEL_PATCHVER:=${PATCHVER}/" "$QCB_MK"
   grep -q "^KERNEL_PATCHVER:=${PATCHVER}$" "$QCB_MK"
 
-  [ -d "${QCB_DIR}/patches-${PATCHVER}" ] || [ ! -d "${QCB_DIR}/patches-6.18" ] || \
-    cp -r "${QCB_DIR}/patches-6.18" "${QCB_DIR}/patches-${PATCHVER}"
-  [ -f "${QCB_DIR}/config-${PATCHVER}" ] || [ ! -f "${QCB_DIR}/config-6.18" ] || \
-    cp "${QCB_DIR}/config-6.18" "${QCB_DIR}/config-${PATCHVER}"
+  copy_slot_if_missing "$QCB_DIR" "6.18" "$PATCHVER"
+  copy_slot_if_missing "$GEN_DIR" "6.18" "$PATCHVER"
 
   upsert_mk_var "include/kernel-version.mk" "LINUX_VERSION-${PATCHVER}" "$suffix"
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 fi
 
-# 3. 清理旧配置与缓存（不伪造 tmp/.targetinfo）
+# 3. 清理旧配置与缓存，先验证 target-metadata 是否能产出 qualcommbe Kconfig
 log "Cleaning stale config and metadata caches..."
 rm -rf .config .config.old tmp/info tmp/.targetinfo* tmp/.kconfig* tmp/.config-*
+mkdir -p tmp
+
+if [ -x scripts/target-metadata.pl ]; then
+  make -j"$(nproc)" -C target/linux/qualcommbe val >/dev/null 2>&1 || true
+  perl scripts/target-metadata.pl kconfig tmp/.targetinfo > tmp/.config-target.in 2>/tmp/meta-kconfig.err || true
+  echo "=== Kconfig symbol check (qualcommbe) ==="
+  grep -n -C 3 'TARGET_qualcommbe' tmp/.config-target.in config/Config-target.in 2>/dev/null | head -n 30 || true
+fi
 
 cat <<'EOF' > .config
 CONFIG_TARGET_qualcommbe=y
@@ -119,8 +136,8 @@ grep -E '^CONFIG_TARGET_(qualcommbe|ipq95xx|mediatek|MULTI_PROFILE|PER_DEVICE_RO
 
 if ! grep -q '^CONFIG_TARGET_qualcommbe=y' .config; then
   echo "FATAL: CONFIG_TARGET_qualcommbe lost after defconfig"
-  echo "=== Config-target.in qualcommbe ==="
-  grep -n -C 8 'qualcommbe' config/Config-target.in include/target.mk 2>/dev/null | head -n 60 || true
+  echo "=== /tmp/meta-kconfig.err ==="
+  tail -n 30 /tmp/meta-kconfig.err || true
   exit 1
 fi
 
