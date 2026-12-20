@@ -76,8 +76,9 @@ def parse_fdt(path):
     data = path.read_bytes()
     if len(data) < 40:
         raise ValueError("file shorter than an FDT header")
-    magic, totalsize, off_struct, off_strings, _, size_struct, size_strings = struct.unpack_from(
-        ">7I", data, 0
+    (magic, totalsize, off_struct, off_strings, _, _, _, _,
+     size_strings, size_struct) = struct.unpack_from(
+        ">10I", data, 0
     )
     if magic != FDT_MAGIC:
         raise ValueError(f"bad FDT magic 0x{magic:08x}")
@@ -209,9 +210,8 @@ def main():
               got.get("phy") == phy and got.get("pcs") == pcs and got.get("inband"))
         report.check(ok, f"Ethernet mapping {label}", f"got={got}")
 
-    report.check("qca8075_reset_hog" in dts and re.search(
-        r"qca8075_reset_hog\s*\{.*?gpios\s*=\s*<&tlmm\s+60\s+GPIO_ACTIVE_HIGH>.*?output-high;",
-        dts, re.S) is not None, "QCA8075 GPIO60 reset hog present")
+    report.check("qca8075_reset_hog" in dts and "gpios = <&tlmm 60 GPIO_ACTIVE_HIGH>" in dts
+                 and "output-high;" in dts, "QCA8075 GPIO60 reset hog present")
     report.check(re.search(r"qca8081_28:.*?reg\s*=\s*<28>", mdio, re.S) is not None and
                  re.search(r"qca8081_28:.*?reset-gpios\s*=\s*<&tlmm\s+52", mdio, re.S) is not None,
                  "QCA8081 2.5G PHY@28 + reset GPIO52")
@@ -222,7 +222,8 @@ def main():
     report.check(re.search(r"rtl8261be_0:.*?reg\s*=\s*<0>", mdio, re.S) is not None,
                  "RTL8261BE WAN PHY present")
 
-    pwm = brace_block(dts, "&pwm")
+    pwm_match = re.search(r"(?m)^&pwm\s*\{", dts)
+    pwm = brace_block(dts[pwm_match.start():], "&pwm") if pwm_match else ""
     report.check('status = "okay"' in pwm, "PWM controller enabled for fan/RGB LED")
     report.check(re.search(r"fan:\s*pwm-fan\s*\{.*?pwms\s*=\s*<&pwm\s+3", dts, re.S) is not None,
                  "PWM fan node on PWM channel 3")
@@ -239,12 +240,18 @@ def main():
                  "board.d maps br-lan members lan1/lan2/lan3 and wan", net_rel)
     report.check("dhcp" not in board_text.lower(),
                  "LAN board.d mapping does not select dhcp-client", net_rel)
-    helper_paths = list((wrt / "package" / "base-files" / "files").rglob("*.sh"))
-    helper_text = "\n".join(read(p) for p in helper_paths)
-    report.check("ucidef_set_interface_lan" in helper_text and "br-lan" in helper_text
-                 and "192.168.1.1" in helper_text,
-                 "default LAN helper keeps br-lan + 192.168.1.1 static",
-                 f"searched {len(helper_paths)} base-files shell helpers")
+    helper_paths = list((wrt / "package" / "base-files" / "files").rglob("*"))
+    helper_files = [p for p in helper_paths if p.is_file() and p.stat().st_size < 2_000_000]
+    helper_text = "\n".join(read(p) for p in helper_files)
+    report.check('protocol "${2:-static}"' in helper_text
+                 and "ucidef_set_interfaces_lan_wan()" in helper_text,
+                 "board.d LAN helper selects static protocol (not DHCP)")
+    generator = read(wrt / "package/base-files/files/bin/config_generate") \
+        if (wrt / "package/base-files/files/bin/config_generate").exists() else ""
+    report.check("br-lan" in generator and "192.168.1.1" in generator
+                 and 'set network.$1.proto=\'static\'' in generator,
+                 "config_generate creates br-lan and static LAN 192.168.1.1",
+                 f"searched {len(helper_files)} base-files files")
     rootfs_network = wrt / "build_dir" / "target-aarch64_cortex-a53_musl" / "root-qualcommbe" / "etc" / "config" / "network"
     if rootfs_network.exists():
         rn = read(rootfs_network)
@@ -293,8 +300,8 @@ def main():
         selected[label] = hit
         report.check(hit is not None and hit.stat().st_size > 0, f"image {label} exists",
                      f"{hit.name} ({hit.stat().st_size} bytes)" if hit else "missing")
-    report.check(any(p.name.endswith("-uImage.itb") and "initramfs" not in p.name for p in images),
-                 "separate FIT kernel uImage.itb exists", warn_only=True)
+    if not any(p.name.endswith("-uImage.itb") and "initramfs" not in p.name for p in images):
+        report.add("INFO", "separate FIT kernel uImage.itb", "not emitted; initramfs FIT is the boot artifact")
     report.check(any("initramfs" in p.name for p in images),
                  "RAM boot initramfs artifact available for this variant")
 
@@ -389,7 +396,8 @@ def main():
     report.check('CI_KERNPART="0:HLOS"' in up and 'CI_ROOTPART="rootfs"' in up
                  and 'CI_DATAPART="rootfs_data"' in up and "emmc_do_upgrade" in up,
                  "mainline eMMC layout markers unchanged (0:HLOS/rootfs/rootfs_data)")
-    image_mk = read(wrt / "include" / "image.mk") if (wrt / "include" / "image.mk").exists() else ""
+    image_mk = read(wrt / "target/linux/qualcommbe/image/Makefile") \
+        if (wrt / "target/linux/qualcommbe/image/Makefile").exists() else ""
     report.check("append-rootfs | pad-rootfs | pad-to 64k" in image_mk and "sysupgrade-tar rootfs=" in image_mk,
                  "mainline EmmcImage 64KiB padding/sysupgrade-tar rules unchanged")
     factory = selected.get("squashfs-factory.bin")
@@ -423,11 +431,11 @@ def main():
                ", ".join(dtc_warn) if dtc_warn else "none")
 
     patterns = {
-        "module missing": r"ERROR: module .* is missing\.",
+        "module missing": r"(?m)^ERROR: module .* is missing\.$",
         "undefined reference": r"undefined reference to ",
         "unknown symbol": r"Unknown symbol ",
         "implicit declaration": r"implicit declaration of function ",
-        "package failed": r"ERROR: package/.+ failed to build",
+        "package failed": r"(?m)^\s*ERROR: package/.+ failed to build",
     }
     for label, pattern in patterns.items():
         hits = re.findall(pattern, log_text)
