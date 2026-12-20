@@ -43,8 +43,13 @@ set_pattern() {
 		wait "$PID" 2>/dev/null
 		PID=
 	fi
+	# Do not cache the pattern until the PWM LED device exists; otherwise a
+	# hook that runs before kmod-leds-pwm loads would never start blinking.
+	if ! find_led; then
+		CUR=
+		return 0
+	fi
 	CUR=$NEW
-	find_led || return 0
 	if [ "$NEW" = solid ]; then
 		echo "$MAX" > "$LED/brightness" 2>/dev/null
 		return 0
