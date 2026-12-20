@@ -11,6 +11,7 @@ on:
           - probe-min
           - no-backports
           - diag
+          - s1-mdio-module
         default: full
       mode:
         description: "baseline (keep 6.18) or probe (force 7.3.9)"
@@ -192,6 +193,7 @@ jobs:
             ~/openwrt/logs/sbe-manifest.txt
             ~/openwrt/logs/kernel-config.txt
             ~/openwrt/logs/dtb-fit-report.txt
+            ~/openwrt/logs/s1-kernel-config.diff
             ~/openwrt/.config
             ~/openwrt/logs/dot-config.txt
           if-no-files-found: ignore
@@ -223,6 +225,7 @@ jobs:
             ~/openwrt/logs/sbe-manifest.txt
             ~/openwrt/logs/kernel-config.txt
             ~/openwrt/logs/dtb-fit-report.txt
+            ~/openwrt/logs/s1-kernel-config.diff
           if-no-files-found: ignore
 
       - name: Collect .rej & .config before upload

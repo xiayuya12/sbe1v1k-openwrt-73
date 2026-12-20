@@ -37,6 +37,17 @@ def read(path):
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+def parse_kernel_config(path):
+    values = {}
+    for line in read(path).splitlines():
+        m = re.match(r"^(CONFIG_[A-Za-z0-9_]+)=(.*)$", line)
+        if m:
+            values[m.group(1)] = m.group(2)
+        elif line.startswith("# CONFIG_") and line.endswith(" is not set"):
+            values[line[2:-11].strip()] = "n"
+    return values
+
+
 def git_head(path):
     try:
         return subprocess.check_output(
@@ -339,7 +350,7 @@ def main():
                      "ath12k firmware selected")
     else:
         report.add("INFO", "no-backports", "ath12k package/firmware intentionally not selected")
-    if variant in ("probe-min", "diag"):
+    if variant in ("probe-min", "diag", "s1-mdio-module"):
         report.check("CONFIG_PACKAGE_luci=y" not in config and not re.search(
             r"^CONFIG_PACKAGE_luci-[^=]+=y$", config, re.M),
                      "probe-min has no LuCI packages stacked")
@@ -352,7 +363,7 @@ def main():
             "target-*/linux-qualcommbe_ipq95xx/linux-*/drivers/net/wireless/ath/ath12k"))
         report.check(bool(native), "Linux 7.3.9 native ath12k source present for comparison record",
                      str(native[0]) if native else "")
-    if variant == "diag":
+    if variant in ("diag", "s1-mdio-module"):
         report.check("CONFIG_PACKAGE_kmod-ath12k=y" in config and
                      "CONFIG_PACKAGE_dropbear=y" in config and
                      "CONFIG_PACKAGE_netifd=y" in config,
@@ -372,6 +383,31 @@ def main():
     if kernel_cfgs:
         shutil.copyfile(sorted(kernel_cfgs)[0], logs / "kernel-config.txt")
         report.add("INFO", "kernel_config", str(sorted(kernel_cfgs)[0]))
+    if variant == "s1-mdio-module":
+        if not kernel_cfgs:
+            report.add("FAIL", "S1 kernel .config exists", "no linux-*/.config found")
+        else:
+            actual_cfg = parse_kernel_config(logs / "kernel-config.txt")
+            report.check(actual_cfg.get("CONFIG_MDIO_IPQ4019") == "m",
+                         "S1 kernel config CONFIG_MDIO_IPQ4019=m",
+                         f"actual={actual_cfg.get('CONFIG_MDIO_IPQ4019')}")
+            baseline_path = (Path(__file__).resolve().parent.parent / "reports" /
+                             "diag-4ea6c15-kernel-config.txt")
+            if not baseline_path.exists():
+                report.add("FAIL", "S1 baseline diag kernel config present", str(baseline_path))
+            else:
+                base_cfg = parse_kernel_config(baseline_path)
+                all_keys = set(base_cfg) | set(actual_cfg)
+                drift = {k: (base_cfg.get(k, "<absent>"), actual_cfg.get(k, "<absent>"))
+                         for k in sorted(all_keys)
+                         if base_cfg.get(k, "<absent>") != actual_cfg.get(k, "<absent>")}
+                expected_drift = {"CONFIG_MDIO_IPQ4019": ("y", "m")}
+                report.check(drift == expected_drift,
+                             "S1 kernel config drift is ONLY CONFIG_MDIO_IPQ4019 y -> m",
+                             f"diffs={drift}")
+                (logs / "s1-kernel-config.diff").write_text(
+                    "\n".join(f"{k}: diag={a} -> s1={b}" for k, (a, b) in drift.items()) + "\n",
+                    encoding="utf-8")
     report.add("INFO", "manifest_package_count", str(len(manifest_pkgs)))
     required_runtime_pkgs = (
         "netifd", "odhcpd-ipv6only", "dnsmasq", "dropbear", "procd",
@@ -469,7 +505,7 @@ def main():
             report.check(all_ok, "etc/config/network is generated at preinit (absent in squashfs by design)",
                          "complete 82_config_generate/board_detect/config_generate/02_network chain")
 
-        if variant == "diag":
+        if variant in ("diag", "s1-mdio-module"):
             diag = rootfs / "etc/rc.d/S00sbe-diag"
             ok = diag.exists() and bool(os.stat(diag).st_mode & 0o111)
             report.check(ok, "diagnostic boot hook S00sbe-diag executable", str(diag))
@@ -477,10 +513,55 @@ def main():
                 body = read(diag)
                 report.check("SBE-DIAG" in body and "delay_on" not in body,
                              "diagnostic LED pattern script bundled (manual brightness pattern)")
-    if variant == "diag":
+    if variant in ("diag", "s1-mdio-module"):
         report.add("INFO", "diagnostic_led_policy",
                    "pre-userspace = no known pattern; then 1/2/3/4 short flashes for "
                    "no-lan1 / no-br-lan / empty-br-lan / no-192.168.1.1; solid on = LAN ready")
+
+    if variant == "s1-mdio-module":
+        built_modules = list((wrt / "build_dir").glob(
+            "target-*/linux-qualcommbe_ipq95xx/linux-*/drivers/net/mdio/mdio-ipq4019.ko"))
+        report.check(bool(built_modules), "S1 built mdio-ipq4019.ko exists",
+                     str(built_modules[0]) if built_modules else "missing from kernel build")
+        installed_modules = (list(rootfs.glob("lib/modules/*/mdio-ipq4019.ko"))
+                             if rootfs else [])
+        report.check(bool(installed_modules), "S1 mdio-ipq4019.ko is installed in staged rootfs",
+                     str(installed_modules[0]) if installed_modules else
+                     "not packaged: no kmod FILES entry installs the module")
+        owners = []
+        if rootfs:
+            for list_file in (rootfs / "lib/apk/packages").glob("*.list"):
+                if "mdio-ipq4019.ko" in read(list_file):
+                    owners.append(list_file.stem)
+        report.check(bool(owners), "S1 mdio-ipq4019.ko owned by a packaged kmod",
+                     f"owners={owners}" if owners else "no installed package owns mdio-ipq4019.ko")
+        if installed_modules:
+            mod = installed_modules[0]
+            blob = mod.read_bytes()
+            m = re.search(rb"depends=([^\x00]*)", blob)
+            depends = m.group(1).decode(errors="replace") if m else "<missing depends field>"
+            report.check(m is not None and depends.strip() == "",
+                         "S1 mdio-ipq4019 module has no external kmod dependencies",
+                         f"depends={depends!r}")
+            autoload = []
+            if rootfs and (rootfs / "etc/modules.d").exists():
+                for f in sorted((rootfs / "etc/modules.d").iterdir()):
+                    if f.is_file() and "mdio-ipq4019" in read(f):
+                        autoload.append(f.name)
+            report.check(bool(autoload), "S1 mdio-ipq4019 has modules.d autoload registration",
+                         f"files={autoload}" if autoload else "not auto-loaded")
+            dep_lines = []
+            for dep in rootfs.glob("lib/modules/*/modules.dep"):
+                for line in read(dep).splitlines():
+                    if line.startswith("mdio-ipq4019.ko:"):
+                        dep_lines.append(line)
+            if dep_lines:
+                report.add("INFO", "S1 modules.dep", "; ".join(dep_lines))
+            else:
+                report.add("INFO", "S1 modules.dep", "not stored in rootfs; kmodloader scans modules at boot")
+            report.add("INFO", "S1 load-order basis",
+                       "pinctrl-msm/ipq9574 and GPIO hog are built-in; mdio-ipq4019 as a module "
+                       "would be auto-loaded by kmodloader after built-in pinctrl initialization")
 
     # ---- Images / checksums / profiles ----
     images = sorted(p for p in outdir.iterdir() if p.is_file() and "sbe1v1k" in p.name) if outdir.is_dir() else []

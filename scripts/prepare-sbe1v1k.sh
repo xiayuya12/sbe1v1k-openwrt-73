@@ -12,8 +12,8 @@ VARIANT="${VARIANT:-full}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 case "$VARIANT" in
-  full|probe-min|no-backports|diag) ;;
-  *) echo "FATAL: unknown VARIANT=$VARIANT (expected full, probe-min, no-backports, diag)"; exit 1 ;;
+  full|probe-min|no-backports|diag|s1-mdio-module) ;;
+  *) echo "FATAL: unknown VARIANT=$VARIANT (expected full, probe-min, no-backports, diag, s1-mdio-module)"; exit 1 ;;
 esac
 
 export TERM=dumb
@@ -108,6 +108,18 @@ if [ "$MODE" = "probe" ]; then
     [ -d "${d}/patches-${PATCHVER}" ] || [ ! -d "${d}/patches-6.18" ] || cp -R "${d}/patches-6.18" "${d}/patches-${PATCHVER}"
     [ -f "${d}/config-${PATCHVER}" ] || [ ! -f "${d}/config-6.18" ] || cp "${d}/config-6.18" "${d}/config-${PATCHVER}"
   done
+
+  if [ "$VARIANT" = "s1-mdio-module" ]; then
+    MDIO_CFG="${QCB_DIR}/config-${PATCHVER}"
+    # S1 deliberately changes exactly one kernel option. Everything else
+    # remains identical to the 4ea6c15 diag build.
+    sed -i 's/^CONFIG_MDIO_IPQ4019=y$/CONFIG_MDIO_IPQ4019=m/' "$MDIO_CFG"
+    grep -qxF 'CONFIG_MDIO_IPQ4019=m' "$MDIO_CFG" || {
+      echo "FATAL: S1 could not set CONFIG_MDIO_IPQ4019=m in ${MDIO_CFG}"
+      exit 1
+    }
+    log "VARIANT=s1-mdio-module: set ONLY CONFIG_MDIO_IPQ4019=m in ${MDIO_CFG}."
+  fi
 
   # gpio-button-hotplug needs OpenWrt's exported uevent helpers. They live in
   # generic/hack-6.18 and are not selected automatically without hack-7.3.
@@ -261,13 +273,13 @@ PY
   # nodes to the current board file, and 0351 inserts the port labels at
   # their new line numbers. 0350 still applies unchanged in between.
   PROBE_PATCH_OVERLAY="${SCRIPT_DIR}/../probe-patches"
-  if [ "$VARIANT" != "probe-min" ] && [ "$VARIANT" != "diag" ] && [ -d "$PROBE_PATCH_OVERLAY" ]; then
+  if [ "$VARIANT" != "probe-min" ] && [ "$VARIANT" != "diag" ] && [ "$VARIANT" != "s1-mdio-module" ] && [ -d "$PROBE_PATCH_OVERLAY" ]; then
     for overlay in "${PROBE_PATCH_OVERLAY}"/*.patch; do
       [ -f "$overlay" ] || continue
       cp -f "$overlay" "${PATCH_DIR}/$(basename "$overlay")"
       log "Installed refreshed probe patch $(basename "$overlay") for Linux ${LINUX_VER}."
     done
-  elif [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ]; then
+  elif [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ] || [ "$VARIANT" = "s1-mdio-module" ]; then
     log "VARIANT=${VARIANT}: NOT installing RDP433 0349/0351 rework overlay."
   fi
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
@@ -278,7 +290,7 @@ PY
     "0402-arm64-dts-qcom-ipq9574-add-pwm-node.patch"
     "0403-pwm-fix-period-calculation.patch"
   )
-  if [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ]; then
+  if [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ] || [ "$VARIANT" = "s1-mdio-module" ]; then
     SKIP_PATCHES+=(
       # Disable the old RDP433 port-node/mapping/label stack for the A control.
       "0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
@@ -336,12 +348,12 @@ PY
   log "Wrote ${GEN_KERNEL_MK} (LINUX_VERSION-${PATCHVER}:=${suffix})"
 fi
 
-if [ "$VARIANT" = "diag" ]; then
+if [ "$VARIANT" = "diag" ] || [ "$VARIANT" = "s1-mdio-module" ]; then
   DIAG_SRC="${SCRIPT_DIR}/../diag-files/sbe-diag.sh"
   [ -f "$DIAG_SRC" ] || { echo "FATAL: missing diagnostic hook ${DIAG_SRC}"; exit 1; }
   mkdir -p "$WRT_DIR/files/etc/rc.d"
   install -m 0755 "$DIAG_SRC" "$WRT_DIR/files/etc/rc.d/S00sbe-diag"
-  log "VARIANT=diag: installed /etc/rc.d/S00sbe-diag LED stage beacon."
+  log "VARIANT=${VARIANT}: installed /etc/rc.d/S00sbe-diag LED stage beacon."
 fi
 
 # 4. 清理旧缓存并写最小 .config，用 defconfig 做单次收敛
