@@ -12,8 +12,8 @@ VARIANT="${VARIANT:-full}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 case "$VARIANT" in
-  full|probe-min|no-backports) ;;
-  *) echo "FATAL: unknown VARIANT=$VARIANT (expected full, probe-min, no-backports)"; exit 1 ;;
+  full|probe-min|no-backports|diag) ;;
+  *) echo "FATAL: unknown VARIANT=$VARIANT (expected full, probe-min, no-backports, diag)"; exit 1 ;;
 esac
 
 export TERM=dumb
@@ -261,14 +261,14 @@ PY
   # nodes to the current board file, and 0351 inserts the port labels at
   # their new line numbers. 0350 still applies unchanged in between.
   PROBE_PATCH_OVERLAY="${SCRIPT_DIR}/../probe-patches"
-  if [ "$VARIANT" != "probe-min" ] && [ -d "$PROBE_PATCH_OVERLAY" ]; then
+  if [ "$VARIANT" != "probe-min" ] && [ "$VARIANT" != "diag" ] && [ -d "$PROBE_PATCH_OVERLAY" ]; then
     for overlay in "${PROBE_PATCH_OVERLAY}"/*.patch; do
       [ -f "$overlay" ] || continue
       cp -f "$overlay" "${PATCH_DIR}/$(basename "$overlay")"
       log "Installed refreshed probe patch $(basename "$overlay") for Linux ${LINUX_VER}."
     done
-  elif [ "$VARIANT" = "probe-min" ]; then
-    log "VARIANT=probe-min: NOT installing RDP433 0349/0351 rework overlay."
+  elif [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ]; then
+    log "VARIANT=${VARIANT}: NOT installing RDP433 0349/0351 rework overlay."
   fi
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
   SKIP_PATCHES=(
@@ -278,14 +278,14 @@ PY
     "0402-arm64-dts-qcom-ipq9574-add-pwm-node.patch"
     "0403-pwm-fix-period-calculation.patch"
   )
-  if [ "$VARIANT" = "probe-min" ]; then
+  if [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ]; then
     SKIP_PATCHES+=(
       # Disable the old RDP433 port-node/mapping/label stack for the A control.
       "0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
       "0350-arm64-dts-qcom-add-AQR-NVMEM-node-for-IPQ9574-RDP433.patch"
       "0351-arm64-dts-qcom-Add-label-to-EDMA-port-for-IPQ9574-RD.patch"
     )
-    log "VARIANT=probe-min: 0349-0351 isolation enabled; base EDMA/MDIO/qcom_ppe DTSI patches remain."
+    log "VARIANT=${VARIANT}: 0349-0351 isolation enabled; base EDMA/MDIO/qcom_ppe DTSI patches remain."
   fi
   mkdir -p "$SKIP_DIR"
   BEFORE_LIST="$(mktemp)"
@@ -334,6 +334,14 @@ PY
   upsert_mk_var "include/kernel-version.mk" "LINUX_KERNEL_HASH-${LINUX_VER}" "$LINUX_SHA256"
 
   log "Wrote ${GEN_KERNEL_MK} (LINUX_VERSION-${PATCHVER}:=${suffix})"
+fi
+
+if [ "$VARIANT" = "diag" ]; then
+  DIAG_SRC="${SCRIPT_DIR}/../diag-files/sbe-diag.sh"
+  [ -f "$DIAG_SRC" ] || { echo "FATAL: missing diagnostic hook ${DIAG_SRC}"; exit 1; }
+  mkdir -p "$WRT_DIR/files/etc/rc.d"
+  install -m 0755 "$DIAG_SRC" "$WRT_DIR/files/etc/rc.d/S00sbe-diag"
+  log "VARIANT=diag: installed /etc/rc.d/S00sbe-diag LED stage beacon."
 fi
 
 # 4. 清理旧缓存并写最小 .config，用 defconfig 做单次收敛

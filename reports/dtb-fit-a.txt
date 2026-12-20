@@ -1,0 +1,388 @@
+SBE1V1K FIT / DTB STATIC REPORT (not a hardware boot test)
+fit=.work\A-images\bin\targets\qualcommbe\ipq95xx\openwrt-qualcommbe-ipq95xx-askey_sbe1v1k-initramfs-uImage.itb
+compiled_dtb=.work\A-embedded.dtb
+
+== FIT images/configurations ==
+/images
+/images/kernel-1
+  arch = "arm64"
+  compression = "gzip"
+  data = <16082064 bytes inline>
+  description = "ARM64 OpenWrt Linux-7.3.9"
+  entry = <0x42200000>
+  load = <0x42200000>
+  os = "linux"
+  type = "kernel"
+/images/fdt-1
+  arch = "arm64"
+  compression = "none"
+  data = <39926 bytes inline>
+  description = "ARM64 OpenWrt askey_sbe1v1k device tree blob"
+  type = "flat_dt"
+/configurations
+  default = "config@rtq7300t-rev0"
+/configurations/config@rtq7300t-rev0
+  description = "OpenWrt askey_sbe1v1k"
+  fdt = "fdt-1"
+  kernel = "kernel-1"
+
+== DTB selected nodes ==
+/soc@0/mdio@90000
+  #address-cells = <0x1>
+  #size-cells = <0x0>
+  clock-names = "gcc_mdio_ahb_clk"
+  clocks = <0xb00000072>
+  compatible = <71636f6d2c697071393537342d6d64696f0071636f6d2c697071343031392d6d64696f00>
+  pinctrl-0 = <0xc>
+  pinctrl-names = "default"
+  reg = <0x9000000000064>
+  status = "okay"
+/soc@0/mdio@90000/ethernet-phy@5
+  compatible = "ethernet-phy-ieee802.3-c45"
+  phandle = <0x38>
+  reg = <0x0>
+  reset-assert-us = <0x9c40>
+  reset-deassert-us = <0x249f0>
+  reset-gpios = <0000000d0000002900000001>
+/soc@0/mdio@90000/ethernet-phy-package@16
+  #address-cells = <0x1>
+  #size-cells = <0x0>
+  compatible = "qcom,qca8075-package"
+  qcom,package-mode = "qsgmii"
+  reg = <0x10>
+/soc@0/mdio@90000/ethernet-phy-package@16/ethernet-phy@18
+  compatible = "ethernet-phy-ieee802.3-c22"
+  phandle = <0x32>
+  reg = <0x12>
+/soc@0/mdio@90000/ethernet-phy-package@16/ethernet-phy@19
+  compatible = "ethernet-phy-ieee802.3-c22"
+  phandle = <0x34>
+  reg = <0x13>
+/soc@0/mdio@90000/ethernet-phy@28
+  compatible = "ethernet-phy-id004d.d101"
+  phandle = <0x36>
+  reg = <0x1c>
+  reset-deassert-us = <0x2710>
+  reset-gpios = <0000000d0000003400000001>
+/soc@0/mdio@90000/ethernet-phy@28/leds
+  #address-cells = <0x1>
+  #size-cells = <0x0>
+/soc@0/mdio@90000/ethernet-phy@28/leds/led@0
+  active-low = <empty>
+  color = <0x6>
+  default-state = "keep"
+  function = "lan"
+  reg = <0x0>
+/soc@0/mdio@90000/ethernet-phy@28/leds/led@2
+  active-low = <empty>
+  color = <0x2>
+  default-state = "keep"
+  function = "lan"
+  reg = <0x2>
+/soc@0/thermal-sensor@4a9000
+  #qcom,sensors = <0x10>
+  #thermal-sensor-cells = <0x1>
+  compatible = <71636f6d2c697071393537342d7473656e730071636f6d2c697071383037342d7473656e7300>
+  interrupt-names = "combined"
+  interrupts = <00000000000000b800000004>
+  phandle = <0x3a>
+  reg = <004a900000001000004a800000001000>
+/soc@0/pinctrl@1000000/mdio-pins
+  phandle = <0xc>
+/soc@0/pinctrl@1000000/mdio-pins/mdc-state
+  bias-disable = <empty>
+  drive-strength = <0x8>
+  function = "mdc"
+  pins = "gpio38"
+/soc@0/pinctrl@1000000/mdio-pins/mdio-state
+  bias-pull-up = <empty>
+  drive-strength = <0x8>
+  function = "mdio"
+  pins = "gpio39"
+/soc@0/pinctrl@1000000/qca8075_reset_hog
+  gpio-hog = <empty>
+  gpios = <0x3c00000000>
+  line-name = "qca8075-reset-n"
+  output-high = <empty>
+/soc@0/pinctrl@1000000/pwm-pins
+  phandle = <0x17>
+/soc@0/pinctrl@1000000/pwm-pins/pwm
+  drive-strength = <0x8>
+  function = "pwm"
+  pins = <6770696f3434006770696f3435006770696f3533006770696f353600>
+/soc@0/pinctrl@1000000/fan-tach-pins
+  bias-pull-up = <empty>
+  drive-strength = <0x8>
+  function = "gpio"
+  phandle = <0x4a>
+  pins = "gpio40"
+/soc@0/pwm@1941010
+  #pwm-cells = <0x3>
+  assigned-clock-rates = <0x5f5e100>
+  assigned-clocks = <0xb000000b2>
+  clocks = <0xb000000b2>
+  compatible = <71636f6d2c697071393537342d70776d0071636f6d2c697071363031382d70776d00>
+  phandle = <0x49>
+  pinctrl-0 = <0x17>
+  pinctrl-names = "default"
+  reg = <0x194101000000020>
+  status = "okay"
+/soc@0/pcie@10000000/pcie@0/wifi@0/ports/port@0
+  reg = <0x0>
+/soc@0/pcie@10000000/pcie@0/wifi@0/ports/port@0/endpoint
+  phandle = <0x2d>
+  remote-endpoint = <0x26>
+/soc@0/pcie@10000000/pcie@0/wifi@0/ports/port@1
+  reg = <0x1>
+/soc@0/pcie@10000000/pcie@0/wifi@0/ports/port@1/endpoint
+  phandle = <0x29>
+  remote-endpoint = <0x27>
+/soc@0/pcie@18000000/pcie@0,0/wifi@0/ports/port@0
+  reg = <0x0>
+/soc@0/pcie@18000000/pcie@0,0/wifi@0/ports/port@0/endpoint
+  phandle = <0x27>
+  remote-endpoint = <0x29>
+/soc@0/pcie@18000000/pcie@0,0/wifi@0/ports/port@1
+  reg = <0x1>
+/soc@0/pcie@18000000/pcie@0,0/wifi@0/ports/port@1/endpoint
+  phandle = <0x2c>
+  remote-endpoint = <0x2a>
+/soc@0/pcie@20000000/pcie@0/wifi@0/ports/port@0
+  reg = <0x0>
+/soc@0/pcie@20000000/pcie@0/wifi@0/ports/port@0/endpoint
+  phandle = <0x2a>
+  remote-endpoint = <0x2c>
+/soc@0/pcie@20000000/pcie@0/wifi@0/ports/port@1
+  reg = <0x1>
+/soc@0/pcie@20000000/pcie@0/wifi@0/ports/port@1/endpoint
+  phandle = <0x26>
+  remote-endpoint = <0x2d>
+/soc@0/ethernet@3a000000/ethernet-ports/port@3
+  clock-names = <6d616300727800747800>
+  clocks = <000000310000002f00000031000000300000003100000033>
+  label = "lan2"
+  managed = "in-band-status"
+  nvmem-cell-names = "mac-address"
+  nvmem-cells = <0x2500000001>
+  pcs-handle = <0x33>
+  phy-handle = <0x32>
+  phy-mode = "qsgmii"
+  reg = <0x3>
+  reset-names = <6d616300727800747800>
+  resets = <000000310000001f00000031000000640000003100000065>
+/soc@0/ethernet@3a000000/ethernet-ports/port@4
+  clock-names = <6d616300727800747800>
+  clocks = <00000031000000360000003100000037000000310000003a>
+  label = "lan3"
+  managed = "in-band-status"
+  nvmem-cell-names = "mac-address"
+  nvmem-cells = <0x2500000001>
+  pcs-handle = <0x35>
+  phy-handle = <0x34>
+  phy-mode = "qsgmii"
+  reg = <0x4>
+  reset-names = <6d616300727800747800>
+  resets = <000000310000002000000031000000660000003100000067>
+/soc@0/ethernet@3a000000/ethernet-ports/port@5
+  clock-names = <6d616300727800747800>
+  clocks = <000000310000003d000000310000003e0000003100000041>
+  label = "lan1"
+  managed = "in-band-status"
+  nvmem-cell-names = "mac-address"
+  nvmem-cells = <0x2500000001>
+  pcs-handle = <0x37>
+  phy-handle = <0x36>
+  phy-mode = "usxgmii"
+  reg = <0x5>
+  reset-names = <6d616300727800747800>
+  resets = <000000310000002100000031000000680000003100000069>
+/soc@0/ethernet@3a000000/ethernet-ports/port@6
+  clock-names = <6d616300727800747800>
+  clocks = <000000310000004400000031000000450000003100000048>
+  label = "wan"
+  managed = "in-band-status"
+  nvmem-cell-names = "mac-address"
+  nvmem-cells = <0x2500000000>
+  pcs-handle = <0x39>
+  phy-handle = <0x38>
+  phy-mode = "usxgmii"
+  reg = <0x6>
+  reset-names = <6d616300727800747800>
+  resets = <0000003100000022000000310000006a000000310000006b>
+/thermal-zones/nss-top-thermal
+  thermal-sensors = <0x3a00000003>
+/thermal-zones/nss-top-thermal/trips/nss-top-critical
+  hysteresis = <0x3e8>
+  temperature = <0x1e848>
+  type = "critical"
+/thermal-zones/ubi-0-thermal
+  thermal-sensors = <0x3a00000004>
+/thermal-zones/ubi-0-thermal/trips/ubi_0-critical
+  hysteresis = <0x3e8>
+  temperature = <0x1e848>
+  type = "critical"
+/thermal-zones/ubi-1-thermal
+  thermal-sensors = <0x3a00000005>
+/thermal-zones/ubi-1-thermal/trips/ubi_1-critical
+  hysteresis = <0x3e8>
+  temperature = <0x1e848>
+  type = "critical"
+/thermal-zones/ubi-2-thermal
+  thermal-sensors = <0x3a00000006>
+/thermal-zones/ubi-2-thermal/trips/ubi_2-critical
+  hysteresis = <0x3e8>
+  temperature = <0x1e848>
+  type = "critical"
+/thermal-zones/ubi-3-thermal
+  thermal-sensors = <0x3a00000007>
+/thermal-zones/ubi-3-thermal/trips/ubi_3-critical
+  hysteresis = <0x3e8>
+  temperature = <0x1e848>
+  type = "critical"
+/thermal-zones/cpuss0-thermal
+  thermal-sensors = <0x3a00000008>
+/thermal-zones/cpuss0-thermal/trips/cpu-critical
+  hysteresis = <0x3e8>
+  temperature = <0x1e848>
+  type = "critical"
+/thermal-zones/cpuss1-thermal
+  thermal-sensors = <0x3a00000009>
+/thermal-zones/cpuss1-thermal/trips/cpu-critical
+  hysteresis = <0x3e8>
+  temperature = <0x1e848>
+  type = "critical"
+/thermal-zones/cpu0-thermal
+  thermal-sensors = <0x3a0000000a>
+/thermal-zones/cpu0-thermal/trips/cpu-critical
+  hysteresis = <0x2710>
+  temperature = <0x1d4c0>
+  type = "critical"
+/thermal-zones/cpu0-thermal/trips/cpu-passive
+  hysteresis = <0x3e8>
+  phandle = <0x3b>
+  temperature = <0x1adb0>
+  type = "passive"
+/thermal-zones/cpu0-thermal/cooling-maps/map0
+  cooling-device = <0000003cffffffffffffffff0000003dffffffffffffffff0000003effffffffffffffff0000003fffffffffffffffff>
+  trip = <0x3b>
+/thermal-zones/cpu1-thermal
+  thermal-sensors = <0x3a0000000b>
+/thermal-zones/cpu1-thermal/trips/cpu-critical
+  hysteresis = <0x2710>
+  temperature = <0x1d4c0>
+  type = "critical"
+/thermal-zones/cpu1-thermal/trips/cpu-passive
+  hysteresis = <0x3e8>
+  phandle = <0x40>
+  temperature = <0x1adb0>
+  type = "passive"
+/thermal-zones/cpu1-thermal/cooling-maps/map0
+  cooling-device = <0000003cffffffffffffffff0000003dffffffffffffffff0000003effffffffffffffff0000003fffffffffffffffff>
+  trip = <0x40>
+/thermal-zones/cpu2-thermal
+  thermal-sensors = <0x3a0000000c>
+/thermal-zones/cpu2-thermal/trips/cpu-critical
+  hysteresis = <0x2710>
+  temperature = <0x1d4c0>
+  type = "critical"
+/thermal-zones/cpu2-thermal/trips/cpu-passive
+  hysteresis = <0x3e8>
+  phandle = <0x41>
+  temperature = <0x1adb0>
+  type = "passive"
+/thermal-zones/cpu2-thermal/cooling-maps/map0
+  cooling-device = <0000003cffffffffffffffff0000003dffffffffffffffff0000003effffffffffffffff0000003fffffffffffffffff>
+  trip = <0x41>
+/thermal-zones/cpu3-thermal
+  thermal-sensors = <0x3a0000000d>
+/thermal-zones/cpu3-thermal/trips/cpu-critical
+  hysteresis = <0x2710>
+  temperature = <0x1d4c0>
+  type = "critical"
+/thermal-zones/cpu3-thermal/trips/cpu-passive
+  hysteresis = <0x3e8>
+  phandle = <0x42>
+  temperature = <0x1adb0>
+  type = "passive"
+/thermal-zones/cpu3-thermal/cooling-maps/map0
+  cooling-device = <0000003cffffffffffffffff0000003dffffffffffffffff0000003effffffffffffffff0000003fffffffffffffffff>
+  trip = <0x42>
+/thermal-zones/wcss-phyb-thermal
+  thermal-sensors = <0x3a0000000e>
+/thermal-zones/wcss-phyb-thermal/trips/wcss_phyb-critical
+  hysteresis = <0x3e8>
+  temperature = <0x1e848>
+  type = "critical"
+/thermal-zones/top-glue-thermal
+  thermal-sensors = <0x3a0000000f>
+/thermal-zones/top-glue-thermal/trips/top_glue-critical
+  hysteresis = <0x3e8>
+  temperature = <0x1e848>
+  type = "critical"
+/thermal-zones/top-glue-thermal/trips/crit
+  hysteresis = <0x3e8>
+  temperature = <0x1adb0>
+  type = "critical"
+/thermal-zones/top-glue-thermal/trips/hot
+  hysteresis = <0x3e8>
+  temperature = <0x186a0>
+  type = "hot"
+/thermal-zones/top-glue-thermal/trips/active-high
+  hysteresis = <0x3e8>
+  phandle = <0x44>
+  temperature = <0x13880>
+  type = "active"
+/thermal-zones/top-glue-thermal/trips/active-med
+  hysteresis = <0x3e8>
+  phandle = <0x45>
+  temperature = <0xfde8>
+  type = "active"
+/thermal-zones/top-glue-thermal/trips/active-low
+  hysteresis = <0x3e8>
+  phandle = <0x46>
+  temperature = <0xc350>
+  type = "active"
+/thermal-zones/top-glue-thermal/trips/active-silent
+  hysteresis = <0x3e8>
+  phandle = <0x47>
+  temperature = <0x9c40>
+  type = "active"
+/thermal-zones/top-glue-thermal/cooling-maps/cpu-active-high
+  cooling-device = <000000430000000300000003>
+  trip = <0x44>
+/thermal-zones/top-glue-thermal/cooling-maps/cpu-active-med
+  cooling-device = <000000430000000200000002>
+  trip = <0x45>
+/thermal-zones/top-glue-thermal/cooling-maps/cpu-active-low
+  cooling-device = <000000430000000100000001>
+  trip = <0x46>
+/thermal-zones/top-glue-thermal/cooling-maps/cpu-active-silent
+  cooling-device = <000000430000000000000000>
+  trip = <0x47>
+/leds
+  compatible = "pwm-leds"
+/leds/led-blue
+  color = <0x3>
+  function = "status"
+  max-brightness = <0xff>
+  pwms = <000000490000000200003e8000000000>
+/leds/led-red
+  color = <0x1>
+  function = "status"
+  max-brightness = <0xff>
+  pwms = <000000490000000000003e8000000000>
+/leds/led-green
+  color = <0x2>
+  function = "status"
+  max-brightness = <0xff>
+  pwms = <000000490000000100003e8000000000>
+/pwm-fan
+  #cooling-cells = <0x2>
+  compatible = "pwm-fan"
+  cooling-levels = <000000240000004800000080000000ff>
+  interrupts-extended = <0000000d0000002800000002>
+  phandle = <0x43>
+  pinctrl-0 = <0x4a>
+  pinctrl-names = "default"
+  pulses-per-revolution = <0x2>
+  pwms = <000000490000000300009c4000000000>

@@ -3,7 +3,10 @@
 
 import hashlib
 import json
+import os
 import re
+import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -159,6 +162,66 @@ def validate_fit(fit):
     return {"images": images, "configs": configs}
 
 
+def prop_text(value):
+    if not value:
+        return "<empty>"
+    if value.endswith(b"\0"):
+        try:
+            text = value.rstrip(b"\0").decode("utf-8")
+            if text and all(31 < ord(ch) < 127 or ch in "\t\n\r" for ch in text):
+                return '"' + text + '"'
+        except Exception:
+            pass
+    if len(value) == 4:
+        return f"<0x{struct.unpack('>I', value)[0]:x}>"
+    if len(value) == 8:
+        return f"<0x{struct.unpack('>Q', value)[0]:x}>"
+    return "<" + value[:64].hex() + (">" if len(value) <= 64 else "...>")
+
+
+def write_dtb_fit_report(fit, fit_path, dtb, dtb_path, dest):
+    numeric = {"entry", "load", "reg", "data-position", "data-size", "value",
+               "phandle", "linux,phandle", "#address-cells", "#size-cells",
+               "interrupts", "clocks", "pinctrl-0", "#gpio-cells", "#pwm-cells"}
+
+    def value_text(name, value):
+        if name in numeric and len(value) in (4, 8):
+            return f"<0x{int.from_bytes(value, 'big'):x}>"
+        return prop_text(value)
+
+    lines = [
+        "SBE1V1K FIT / DTB STATIC REPORT (not a hardware boot test)",
+        f"fit={fit_path}",
+        f"compiled_dtb={dtb_path}",
+        "",
+        "== FIT images/configurations ==",
+    ]
+    for node in fit["nodes"]:
+        if node == "/" or (not node.startswith(("/images", "/configurations"))):
+            continue
+        props = fit["props"][node]
+        if node.count("/") <= 2:
+            lines.append(node)
+            for name in sorted(props):
+                if name == "data":
+                    lines.append(f"  {name} = <{len(props[name])} bytes inline>")
+                else:
+                    lines.append(f"  {name} = {value_text(name, props[name])}")
+    lines += ["", "== DTB selected nodes =="]
+    wanted = ("qca8075_reset_hog", "port@", "mdio", "qca8081", "qca8075", "rtl8261",
+              "fan", "led", "pwm", "thermal", "cooling", "nsscc", "qcom_ppe", "edma")
+    for node in dtb["nodes"]:
+        if not any(w in node for w in wanted):
+            continue
+        props = dtb["props"][node]
+        if not props and not any(x in node for x in ("port@", "qca8075_reset_hog", "fan", "led-blue", "led-red", "led-green")):
+            continue
+        lines.append(node)
+        for name in sorted(props):
+            lines.append(f"  {name} = {value_text(name, props[name])}")
+    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main():
     wrt = Path(sys.argv[1]).resolve()
     variant = sys.argv[2] if len(sys.argv) > 2 else "full"
@@ -276,7 +339,7 @@ def main():
                      "ath12k firmware selected")
     else:
         report.add("INFO", "no-backports", "ath12k package/firmware intentionally not selected")
-    if variant == "probe-min":
+    if variant in ("probe-min", "diag"):
         report.check("CONFIG_PACKAGE_luci=y" not in config and not re.search(
             r"^CONFIG_PACKAGE_luci-[^=]+=y$", config, re.M),
                      "probe-min has no LuCI packages stacked")
@@ -289,6 +352,118 @@ def main():
             "target-*/linux-qualcommbe_ipq95xx/linux-*/drivers/net/wireless/ath/ath12k"))
         report.check(bool(native), "Linux 7.3.9 native ath12k source present for comparison record",
                      str(native[0]) if native else "")
+    if variant == "diag":
+        report.check("CONFIG_PACKAGE_kmod-ath12k=y" in config and
+                     "CONFIG_PACKAGE_dropbear=y" in config and
+                     "CONFIG_PACKAGE_netifd=y" in config,
+                     "diag keeps minimal network + SSH packages")
+
+    # ---- Actual rootfs + manifest (not just apk_count) ----
+    manifest_path = next(iter(outdir.glob("*.manifest")), None) if outdir.is_dir() else None
+    manifest_pkgs = {}
+    if manifest_path and manifest_path.exists():
+        for line in read(manifest_path).splitlines():
+            if " - " in line:
+                name, version = line.split(" - ", 1)
+                manifest_pkgs[name.strip()] = version.strip()
+        shutil.copyfile(manifest_path, logs / "sbe-manifest.txt")
+    kernel_cfgs = list((wrt / "build_dir").glob(
+        "target-*/linux-qualcommbe_ipq95xx/linux-*/.config"))
+    if kernel_cfgs:
+        shutil.copyfile(sorted(kernel_cfgs)[0], logs / "kernel-config.txt")
+        report.add("INFO", "kernel_config", str(sorted(kernel_cfgs)[0]))
+    report.add("INFO", "manifest_package_count", str(len(manifest_pkgs)))
+    required_runtime_pkgs = (
+        "netifd", "odhcpd-ipv6only", "dnsmasq", "dropbear", "procd",
+        "firewall4", "ubus", "uci", "base-files", "busybox",
+    )
+    for pkg in required_runtime_pkgs:
+        report.check(pkg in manifest_pkgs, f"manifest package {pkg}",
+                     manifest_pkgs.get(pkg, "missing"))
+
+    rootfs_candidates = list((wrt / "build_dir").glob("target-*/root-qualcommbe"))
+    rootfs = rootfs_candidates[0] if rootfs_candidates else None
+    report.check(rootfs is not None and rootfs.is_dir(), "staged rootfs-qualcommbe exists",
+                 str(rootfs or "missing"))
+    if rootfs and rootfs.is_dir():
+        def audit(path, kind):
+            full = rootfs / path.lstrip("/")
+            exists = os.path.lexists(full)
+            if not exists:
+                report.add("FAIL", f"rootfs {path} exists", f"missing ({kind})")
+                return False
+            if kind == "symlink":
+                target = os.readlink(full)
+                report.add("PASS", f"rootfs {path} exists", f"symlink -> {target}")
+                return True
+            st = os.stat(full)
+            mode = stat.S_IMODE(st.st_mode)
+            ok = stat.S_ISREG(st.st_mode) and st.st_uid == 0
+            if kind in ("exe", "init"):
+                ok = ok and bool(mode & 0o111)
+            if kind == "secret":
+                ok = ok and mode in (0o600, 0o644, 0o640)
+            report.check(ok, f"rootfs {path} type/mode/owner",
+                         f"mode={oct(mode)} uid={st.st_uid} gid={st.st_gid} size={st.st_size}")
+            return True
+
+        required_exe = [
+            "sbin/netifd", "usr/sbin/odhcpd", "usr/sbin/dnsmasq", "usr/sbin/dropbear",
+            "sbin/procd", "sbin/ubusd", "bin/ubus", "sbin/uci",
+        ]
+        required_init = [
+            "etc/init.d/network", "etc/init.d/dnsmasq", "etc/init.d/dropbear",
+            "etc/init.d/odhcpd", "etc/init.d/boot",
+        ]
+        for p in required_exe:
+            audit(p, "exe")
+        for p in required_init:
+            audit(p, "init")
+        audit("etc/config/dhcp", "secret")
+        audit("etc/config/dropbear", "secret")
+        if audit("etc/board.json", "symlink"):
+            target = os.readlink(rootfs / "etc/board.json")
+            report.check(target == "/tmp/sysinfo/board.json",
+                         "rootfs etc/board.json points to /tmp/sysinfo/board.json", target)
+
+        network_cfg = rootfs / "etc/config/network"
+        if os.path.lexists(network_cfg):
+            st = os.stat(network_cfg)
+            report.check(stat.S_ISREG(st.st_mode) and st.st_uid == 0,
+                         "rootfs etc/config/network present directly",
+                         f"mode={oct(stat.S_IMODE(st.st_mode))}")
+        else:
+            # OpenWrt intentionally generates /etc/config/network in preinit
+            # from board.json. Require the complete generator chain instead.
+            chain = [
+                ("lib/preinit/82_config_generate", "file"),
+                ("bin/config_generate", "exe"),
+                ("bin/board_detect", "exe"),
+                ("etc/board.d/02_network", "file"),
+            ]
+            all_ok = True
+            for p, kind in chain:
+                full = rootfs / p
+                ok = full.exists() and full.stat().st_uid == 0
+                if kind == "exe":
+                    ok = ok and bool(stat.S_IMODE(full.stat().st_mode) & 0o111)
+                all_ok = all_ok and ok
+                report.add("PASS" if ok else "FAIL", f"first-boot generator {p}", "present" if ok else "missing")
+            report.check(all_ok, "etc/config/network is generated at preinit (absent in squashfs by design)",
+                         "complete 82_config_generate/board_detect/config_generate/02_network chain")
+
+        if variant == "diag":
+            diag = rootfs / "etc/rc.d/S00sbe-diag"
+            ok = diag.exists() and bool(os.stat(diag).st_mode & 0o111)
+            report.check(ok, "diagnostic boot hook S00sbe-diag executable", str(diag))
+            if diag.exists():
+                body = read(diag)
+                report.check("SBE-DIAG" in body and "delay_on" not in body,
+                             "diagnostic LED pattern script bundled (manual brightness pattern)")
+    if variant == "diag":
+        report.add("INFO", "diagnostic_led_policy",
+                   "pre-userspace = no known pattern; then 1/2/3/4 short flashes for "
+                   "no-lan1 / no-br-lan / empty-br-lan / no-192.168.1.1; solid on = LAN ready")
 
     # ---- Images / checksums / profiles ----
     images = sorted(p for p in outdir.iterdir() if p.is_file() and "sbe1v1k" in p.name) if outdir.is_dir() else []
@@ -353,10 +528,12 @@ def main():
 
     # ---- FIT structure ----
     initramfs = selected.get("initramfs-uImage.itb")
+    parsed_fit = None
     if initramfs:
         try:
             fit = parse_fdt(initramfs)
             info = validate_fit(fit)
+            parsed_fit = fit
             report.check(True, "initramfs FIT FDT header + image nodes + config refs",
                          f"size={fit['size']} nodes={len(fit['nodes'])} configs={info['configs']}")
         except Exception as exc:
@@ -369,6 +546,11 @@ def main():
         dtb_path = sorted(dtbs)[0]
         try:
             dtb = parse_fdt(dtb_path)
+            if parsed_fit is not None:
+                write_dtb_fit_report(parsed_fit, initramfs, dtb, dtb_path,
+                                     logs / "dtb-fit-report.txt")
+                report.add("PASS", "DTB/FIT decompile-style report written",
+                           str(logs / "dtb-fit-report.txt"))
             labels = set()
             for node, p in dtb["props"].items():
                 if "label" in p:

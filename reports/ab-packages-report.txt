@@ -1,0 +1,59 @@
+SBE1V1K A/B DIFF REPORT (static artifact comparison only; not a runtime guarantee)
+A packages=146 B packages=137
+A-only packages: ath12k-firmware-qcn9274, hostapd-common, ipq-wifi-askey_sbe1v1k, kmod-ath, kmod-ath12k, kmod-cfg80211, kmod-mac80211, kmod-qcom-qmi-helpers, wpad-basic-mbedtls
+B-only packages: none
+package version changes:
+--- probe-min A packages
++++ no-backports B packages
+@@ -1,5 +1,4 @@
+ apk-mbedtls - 3.0.10_git20261208-r1
+-ath12k-firmware-qcn9274 - 20261124-r5
+ base-files - 1~2d24f29
+ busybox - 1.38.0-r7
+ ca-bundle - 20261130-r1
+@@ -11,16 +10,11 @@
+ fstools - 2026.11.28~b5f65a44-r1
+ fwtool - 2025.10.03~04cd252e-r1
+ getrandom - 2026.12.12~e3465c53-r1
+-hostapd-common - 2026.12.03~96e58eab-r5
+-ipq-wifi-askey_sbe1v1k - 2026.12.12~54a48d96-r1
+ iw - 6.17-r1
+ jansson4 - 2.15.1-r1
+ jshn - 2026.11.27~18441876-r1
+ jsonfilter - 2026.03.16~b9034210-r1
+ kernel - 7.3.9~c9f1907be8f3af21179be566302c333d-r1
+-kmod-ath - 7.3.9.7.2-r22
+-kmod-ath12k - 7.3.9.7.2-r22
+-kmod-cfg80211 - 7.3.9.7.2-r22
+ kmod-crypto-aead - 7.3.9-r1
+ kmod-crypto-ccm - 7.3.9-r1
+ kmod-crypto-cmac - 7.3.9-r1
+@@ -48,7 +42,6 @@
+ kmod-lib-crc-ccitt - 7.3.9-r1
+ kmod-lib-crc16 - 7.3.9-r1
+ kmod-libphy - 7.3.9-r1
+-kmod-mac80211 - 7.3.9.7.2-r22
+ kmod-mhi-bus - 7.3.9-r1
+ kmod-nf-conntrack - 7.3.9-r1
+ kmod-nf-flow - 7.3.9-r1
+@@ -69,7 +62,6 @@
+ kmod-pppoe - 7.3.9-r1
+ kmod-pppox - 7.3.9-r1
+ kmod-qcom-ppe - 7.3.9-r1
+-kmod-qcom-qmi-helpers - 7.3.9.7.2-r22
+ kmod-qrtr - 7.3.9-r1
+ kmod-qrtr-mhi - 7.3.9-r1
+ kmod-slhc - 7.3.9-r1
+@@ -142,5 +134,4 @@
+ ustp - 2026.10.28~1be05eb1-r2
+ wifi-scripts - 1.0-r7
+ wireless-regdb - 2026.09.03-r1
+-wpad-basic-mbedtls - 2026.12.03~96e58eab-r5
+ zlib - 2.3.3-r2
+
+
+kernel config changed keys: total=0 key=0
+  none
+
+prepare-sbe1v1k.sh change summary:
+  (prepare diff not supplied)

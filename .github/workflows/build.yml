@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: "full baseline, probe-min A (no 0349-0351/LuCI), or no-backports control B"
+        description: "full baseline, probe-min A, no-backports B, or diag LED-stage initramfs"
         type: choice
         options:
           - full
           - probe-min
           - no-backports
+          - diag
         default: full
       mode:
         description: "baseline (keep 6.18) or probe (force 7.3.9)"
@@ -38,9 +39,18 @@ on:
         description: "Skip feeds install to speed up debugging"
         type: boolean
         default: false
+      compare_run_a:
+        description: "Optional completed probe-min run id for the CI A/B diff job"
+        required: false
+        default: ""
+      compare_run_b:
+        description: "Optional completed no-backports run id for the CI A/B diff job"
+        required: false
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -179,6 +189,9 @@ jobs:
             ~/openwrt/logs/validation-summary.txt
             ~/openwrt/logs/validation-details.json
             ~/openwrt/logs/validation-console.txt
+            ~/openwrt/logs/sbe-manifest.txt
+            ~/openwrt/logs/kernel-config.txt
+            ~/openwrt/logs/dtb-fit-report.txt
             ~/openwrt/.config
             ~/openwrt/logs/dot-config.txt
           if-no-files-found: ignore
@@ -206,6 +219,10 @@ jobs:
             ~/openwrt/bin/targets/qualcommbe/ipq95xx/*
             ~/openwrt/logs/validation-summary.txt
             ~/openwrt/logs/validation-details.json
+            ~/openwrt/logs/validation-console.txt
+            ~/openwrt/logs/sbe-manifest.txt
+            ~/openwrt/logs/kernel-config.txt
+            ~/openwrt/logs/dtb-fit-report.txt
           if-no-files-found: ignore
 
       - name: Collect .rej & .config before upload
@@ -223,3 +240,38 @@ jobs:
           path: |
             ~/openwrt/logs/**/*
           if-no-files-found: ignore
+
+  compare-ab:
+    if: always() && inputs.compare_run_a != '' && inputs.compare_run_b != ''
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout build scripts with history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download A and B validation artifacts from referenced runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p ab-input/A ab-input/B
+          gh run download "${{ inputs.compare_run_a }}" -R "${{ github.repository }}" \
+            -n sbe1v1k-probe-min-validation -D ab-input/A
+          gh run download "${{ inputs.compare_run_b }}" -R "${{ github.repository }}" \
+            -n sbe1v1k-no-backports-validation -D ab-input/B
+
+      - name: Generate package, kernel config and prepare-script diffs
+        run: |
+          set -euo pipefail
+          git diff 03ad22fb..HEAD -- scripts/prepare-sbe1v1k.sh > prepare-sbe1v1k.diff || true
+          python3 scripts/compare-ab.py ab-input/A ab-input/B --out ab-diff-report \
+            --prepare-diff prepare-sbe1v1k.diff
+          cat ab-diff-report/ab-diff-report.txt
+
+      - name: Upload A/B diff report
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbe1v1k-ab-diff-report
+          path: ab-diff-report/
