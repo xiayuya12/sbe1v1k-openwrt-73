@@ -133,8 +133,10 @@ def parse_fdt(path):
 
 
 def validate_fit(fit):
-    images = [n for n in fit["nodes"] if n.startswith("/images/")]
-    configs = [n for n in fit["nodes"] if n.startswith("/configurations/")]
+    images = [n for n in fit["nodes"] if n.startswith("/images/")
+              and "/" not in n[len("/images/"):]]
+    configs = [n for n in fit["nodes"] if n.startswith("/configurations/")
+               and "/" not in n[len("/configurations/"):]]
     if not images:
         raise ValueError("no /images nodes")
     if not configs:
@@ -210,8 +212,9 @@ def main():
               got.get("phy") == phy and got.get("pcs") == pcs and got.get("inband"))
         report.check(ok, f"Ethernet mapping {label}", f"got={got}")
 
-    report.check("qca8075_reset_hog" in dts and "gpios = <&tlmm 60 GPIO_ACTIVE_HIGH>" in dts
-                 and "output-high;" in dts, "QCA8075 GPIO60 reset hog present")
+    report.check(re.search(
+        r"qca8075_reset_hog\s*\{[^}]*gpios\s*=\s*<[^>]*\b60\b[^>]*GPIO_ACTIVE_HIGH>[^}]*output-high;",
+        dts, re.S) is not None, "QCA8075 GPIO60 reset hog present")
     report.check(re.search(r"qca8081_28:.*?reg\s*=\s*<28>", mdio, re.S) is not None and
                  re.search(r"qca8081_28:.*?reset-gpios\s*=\s*<&tlmm\s+52", mdio, re.S) is not None,
                  "QCA8081 2.5G PHY@28 + reset GPIO52")
@@ -248,8 +251,9 @@ def main():
                  "board.d LAN helper selects static protocol (not DHCP)")
     generator = read(wrt / "package/base-files/files/bin/config_generate") \
         if (wrt / "package/base-files/files/bin/config_generate").exists() else ""
-    report.check("br-lan" in generator and "192.168.1.1" in generator
-                 and 'set network.$1.proto=\'static\'' in generator,
+    report.check("set network.@device[-1].name='br-$1'" in generator
+                 and "device=br-$1" in generator and "192.168.1.1" in generator
+                 and "set network.$1.proto='static'" in generator,
                  "config_generate creates br-lan and static LAN 192.168.1.1",
                  f"searched {len(helper_files)} base-files files")
     rootfs_network = wrt / "build_dir" / "target-aarch64_cortex-a53_musl" / "root-qualcommbe" / "etc" / "config" / "network"
