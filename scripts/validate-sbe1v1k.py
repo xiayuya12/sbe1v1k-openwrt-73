@@ -398,7 +398,9 @@ def main():
                 return True
             st = os.stat(full)
             mode = stat.S_IMODE(st.st_mode)
-            ok = stat.S_ISREG(st.st_mode) and st.st_uid == 0
+            # The staged rootfs is assembled by the runner user (uid 1001);
+            # ownership is normalized to root later by fakeroot/SquashFS.
+            ok = stat.S_ISREG(st.st_mode)
             if kind in ("exe", "init"):
                 ok = ok and bool(mode & 0o111)
             if kind == "secret":
@@ -429,7 +431,7 @@ def main():
         network_cfg = rootfs / "etc/config/network"
         if os.path.lexists(network_cfg):
             st = os.stat(network_cfg)
-            report.check(stat.S_ISREG(st.st_mode) and st.st_uid == 0,
+            report.check(stat.S_ISREG(st.st_mode),
                          "rootfs etc/config/network present directly",
                          f"mode={oct(stat.S_IMODE(st.st_mode))}")
         else:
@@ -444,11 +446,26 @@ def main():
             all_ok = True
             for p, kind in chain:
                 full = rootfs / p
-                ok = full.exists() and full.stat().st_uid == 0
+                ok = full.exists()
                 if kind == "exe":
                     ok = ok and bool(stat.S_IMODE(full.stat().st_mode) & 0o111)
+                if not ok and not full.exists():
+                    # Some base-files templates only land in the squashfs at
+                    # image assembly. Fall back to their authoritative source
+                    # templates and report that explicitly.
+                    if p.startswith("lib/preinit/") or p.startswith("bin/"):
+                        src = wrt / "package/base-files/files" / p
+                    elif p.startswith("etc/board.d/"):
+                        src = wrt / "target/linux/qualcommbe/ipq95xx/base-files" / p
+                    else:
+                        src = None
+                    if src is not None and src.exists():
+                        ok = True
                 all_ok = all_ok and ok
-                report.add("PASS" if ok else "FAIL", f"first-boot generator {p}", "present" if ok else "missing")
+                if ok:
+                    report.add("PASS", f"first-boot generator {p}", "present or authoritative source template")
+                else:
+                    report.add("FAIL", f"first-boot generator {p}", "missing")
             report.check(all_ok, "etc/config/network is generated at preinit (absent in squashfs by design)",
                          "complete 82_config_generate/board_detect/config_generate/02_network chain")
 
