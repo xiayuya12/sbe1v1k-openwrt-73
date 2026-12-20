@@ -8,6 +8,7 @@ LINUX_VER="${4:-7.3.9}"
 LINUX_SHA256="${5:-}"
 SKIP_FEEDS_INSTALL="${SKIP_FEEDS_INSTALL:-0}"
 INCLUDE_MIN_LUCI="${INCLUDE_MIN_LUCI:-1}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 export TERM=dumb
 export LC_ALL=C
@@ -244,12 +245,19 @@ PY
   fi
 
   PATCH_DIR="${QCB_DIR}/patches-${PATCHVER}"
+  # Rebased for the changed 7.3.9 board layout: 0349 adds the RDP433 port
+  # nodes to the current board file, and 0351 inserts the port labels at
+  # their new line numbers. 0350 still applies unchanged in between.
+  PROBE_PATCH_OVERLAY="${SCRIPT_DIR}/../probe-patches"
+  if [ -d "$PROBE_PATCH_OVERLAY" ]; then
+    for overlay in "${PROBE_PATCH_OVERLAY}"/*.patch; do
+      [ -f "$overlay" ] || continue
+      cp -f "$overlay" "${PATCH_DIR}/$(basename "$overlay")"
+      log "Installed refreshed probe patch $(basename "$overlay") for Linux ${LINUX_VER}."
+    done
+  fi
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
   SKIP_PATCHES=(
-    # Conflict with the changed 7.3.9 board DT layout / port nodes
-    "0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
-    "0350-arm64-dts-qcom-add-AQR-NVMEM-node-for-IPQ9574-RDP433.patch"
-    "0351-arm64-dts-qcom-Add-label-to-EDMA-port-for-IPQ9574-RD.patch"
     # Linux 7.3.9 already ships the IPQ6018 PWM binding, driver, DT node and fixes
     "0400-dt-bindings-pwm-add-IPQ6018-binding.patch"
     "0401-pwm-driver-for-qualcomm-ipq6018-pwm-block.patch"
