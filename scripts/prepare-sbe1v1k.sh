@@ -122,6 +122,22 @@ if [ "$MODE" = "probe" ]; then
     log "Enabled generic hack ${p} for ${PATCHVER}."
   done
 
+  # Linux 7.3 renamed crypto/sha3_generic.ko to crypto/sha3.ko and split out
+  # lib/crypto/libsha3.ko. Update the 6.18-era kmod file list so packaging sees
+  # the real modules and autoloads the right one.
+  CRYPTO_KMOD_MK="package/kernel/linux/modules/crypto.mk"
+  if grep -qF 'FILES:=$(LINUX_DIR)/crypto/sha3_generic.ko' "$CRYPTO_KMOD_MK"; then
+    sed -i \
+      -e 's#FILES:=$(LINUX_DIR)/crypto/sha3_generic\.ko#FILES:=$(LINUX_DIR)/crypto/sha3.ko $(LINUX_DIR)/lib/crypto/libsha3.ko#' \
+      -e 's#AUTOLOAD:=$(call AutoLoad,09,sha3_generic)#AUTOLOAD:=$(call AutoLoad,09,sha3)#' \
+      "$CRYPTO_KMOD_MK"
+    log "Updated kmod-crypto-sha3 module paths for Linux ${LINUX_VER}."
+  fi
+  grep -qF 'FILES:=$(LINUX_DIR)/crypto/sha3.ko $(LINUX_DIR)/lib/crypto/libsha3.ko' "$CRYPTO_KMOD_MK" \
+    || { echo "FATAL: kmod-crypto-sha3 FILES was not updated"; exit 1; }
+  grep -qF 'AUTOLOAD:=$(call AutoLoad,09,sha3)' "$CRYPTO_KMOD_MK" \
+    || { echo "FATAL: kmod-crypto-sha3 AUTOLOAD was not updated"; exit 1; }
+
   # The no-backports control deliberately reverts both mac80211/backports
   # compatibility changes made for the 03ad22fb baseline.
   if [ "$VARIANT" != "no-backports" ]; then
@@ -138,22 +154,6 @@ if [ "$MODE" = "probe" ]; then
   fi
   cp -f "${GEN_DIR}/pending-6.18/${p}" "${GEN_PENDING_DIR}/${p}"
   log "Enabled generic pending patch ${p} for ${PATCHVER}."
-
-  # Linux 7.3 renamed crypto/sha3_generic.ko to crypto/sha3.ko and split out
-  # lib/crypto/libsha3.ko. Update the 6.18-era kmod file list so packaging sees
-  # the real modules and autoloads the right one.
-  CRYPTO_KMOD_MK="package/kernel/linux/modules/crypto.mk"
-  if grep -qF 'FILES:=$(LINUX_DIR)/crypto/sha3_generic.ko' "$CRYPTO_KMOD_MK"; then
-    sed -i \
-      -e 's#FILES:=$(LINUX_DIR)/crypto/sha3_generic\.ko#FILES:=$(LINUX_DIR)/crypto/sha3.ko $(LINUX_DIR)/lib/crypto/libsha3.ko#' \
-      -e 's#AUTOLOAD:=$(call AutoLoad,09,sha3_generic)#AUTOLOAD:=$(call AutoLoad,09,sha3)#' \
-      "$CRYPTO_KMOD_MK"
-    log "Updated kmod-crypto-sha3 module paths for Linux ${LINUX_VER}."
-  fi
-  grep -qF 'FILES:=$(LINUX_DIR)/crypto/sha3.ko $(LINUX_DIR)/lib/crypto/libsha3.ko' "$CRYPTO_KMOD_MK" \
-    || { echo "FATAL: kmod-crypto-sha3 FILES was not updated"; exit 1; }
-  grep -qF 'AUTOLOAD:=$(call AutoLoad,09,sha3)' "$CRYPTO_KMOD_MK" \
-    || { echo "FATAL: kmod-crypto-sha3 AUTOLOAD was not updated"; exit 1; }
 
   # OpenWrt's cfg80211 sysfs MAC-address change patch calls mac_pton(), whose
   # declaration moved to linux/hex.h in Linux 7.3. Add the include after the
