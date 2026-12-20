@@ -12,6 +12,7 @@ on:
           - no-backports
           - diag
           - s1-mdio-module
+          - s1b-mdio-kmod
         default: full
       mode:
         description: "baseline (keep 6.18) or probe (force 7.3.9)"

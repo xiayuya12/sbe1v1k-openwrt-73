@@ -350,7 +350,7 @@ def main():
                      "ath12k firmware selected")
     else:
         report.add("INFO", "no-backports", "ath12k package/firmware intentionally not selected")
-    if variant in ("probe-min", "diag", "s1-mdio-module"):
+    if variant in ("probe-min", "diag", "s1-mdio-module", "s1b-mdio-kmod"):
         report.check("CONFIG_PACKAGE_luci=y" not in config and not re.search(
             r"^CONFIG_PACKAGE_luci-[^=]+=y$", config, re.M),
                      "probe-min has no LuCI packages stacked")
@@ -363,7 +363,7 @@ def main():
             "target-*/linux-qualcommbe_ipq95xx/linux-*/drivers/net/wireless/ath/ath12k"))
         report.check(bool(native), "Linux 7.3.9 native ath12k source present for comparison record",
                      str(native[0]) if native else "")
-    if variant in ("diag", "s1-mdio-module"):
+    if variant in ("diag", "s1-mdio-module", "s1b-mdio-kmod"):
         report.check("CONFIG_PACKAGE_kmod-ath12k=y" in config and
                      "CONFIG_PACKAGE_dropbear=y" in config and
                      "CONFIG_PACKAGE_netifd=y" in config,
@@ -383,7 +383,7 @@ def main():
     if kernel_cfgs:
         shutil.copyfile(sorted(kernel_cfgs)[0], logs / "kernel-config.txt")
         report.add("INFO", "kernel_config", str(sorted(kernel_cfgs)[0]))
-    if variant == "s1-mdio-module":
+    if variant in ("s1-mdio-module", "s1b-mdio-kmod"):
         if not kernel_cfgs:
             report.add("FAIL", "S1 kernel .config exists", "no linux-*/.config found")
         else:
@@ -505,7 +505,7 @@ def main():
             report.check(all_ok, "etc/config/network is generated at preinit (absent in squashfs by design)",
                          "complete 82_config_generate/board_detect/config_generate/02_network chain")
 
-        if variant in ("diag", "s1-mdio-module"):
+        if variant in ("diag", "s1-mdio-module", "s1b-mdio-kmod"):
             diag = rootfs / "etc/rc.d/S00sbe-diag"
             ok = diag.exists() and bool(os.stat(diag).st_mode & 0o111)
             report.check(ok, "diagnostic boot hook S00sbe-diag executable", str(diag))
@@ -513,12 +513,12 @@ def main():
                 body = read(diag)
                 report.check("SBE-DIAG" in body and "delay_on" not in body,
                              "diagnostic LED pattern script bundled (manual brightness pattern)")
-    if variant in ("diag", "s1-mdio-module"):
+    if variant in ("diag", "s1-mdio-module", "s1b-mdio-kmod"):
         report.add("INFO", "diagnostic_led_policy",
                    "pre-userspace = no known pattern; then 1/2/3/4 short flashes for "
                    "no-lan1 / no-br-lan / empty-br-lan / no-192.168.1.1; solid on = LAN ready")
 
-    if variant == "s1-mdio-module":
+    if variant in ("s1-mdio-module", "s1b-mdio-kmod"):
         built_modules = list((wrt / "build_dir").glob(
             "target-*/linux-qualcommbe_ipq95xx/linux-*/drivers/net/mdio/mdio-ipq4019.ko"))
         report.check(bool(built_modules), "S1 built mdio-ipq4019.ko exists",
@@ -562,6 +562,27 @@ def main():
             report.add("INFO", "S1 load-order basis",
                        "pinctrl-msm/ipq9574 and GPIO hog are built-in; mdio-ipq4019 as a module "
                        "would be auto-loaded by kmodloader after built-in pinctrl initialization")
+            if variant == "s1b-mdio-kmod":
+                report.check("kmod-mdio-ipq4019" in owners,
+                             "S1b mdio-ipq4019.ko owned by kmod-mdio-ipq4019", f"owners={owners}")
+                report.check("kmod-mdio-ipq4019" in manifest_pkgs,
+                             "S1b manifest contains kmod-mdio-ipq4019",
+                             manifest_pkgs.get("kmod-mdio-ipq4019", "missing"))
+                if autoload:
+                    mod_file = rootfs / "etc/modules.d" / autoload[0]
+                    report.check("mdio-ipq4019" in read(mod_file),
+                                 "S1b autoload file contains mdio-ipq4019", str(mod_file))
+                    all_mod_files = sorted(f.name for f in (rootfs / "etc/modules.d").iterdir()
+                                           if f.is_file())
+                    peers = [n for n in all_mod_files if n in ("qcom-ppe", "pcs-qcom-ipq9574")]
+                    ordering_ok = (bool(peers) and all_mod_files.index(autoload[0]) <
+                                   min(all_mod_files.index(p) for p in peers))
+                    report.check(ordering_ok,
+                                 "S1b mdio-ipq4019 modules.d order precedes qcom-ppe and pcs-qcom-ipq9574",
+                                 f"mdio={autoload[0]} peers={peers} sorted={all_mod_files}")
+                    report.check(autoload[0].startswith("15-"),
+                                 "S1b mdio-ipq4019 autoload priority is 15 (before PHY/PPE/PCS modules)",
+                                 f"file={autoload[0]}")
 
     # ---- Images / checksums / profiles ----
     images = sorted(p for p in outdir.iterdir() if p.is_file() and "sbe1v1k" in p.name) if outdir.is_dir() else []

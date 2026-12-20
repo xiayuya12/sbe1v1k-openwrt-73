@@ -12,8 +12,8 @@ VARIANT="${VARIANT:-full}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 case "$VARIANT" in
-  full|probe-min|no-backports|diag|s1-mdio-module) ;;
-  *) echo "FATAL: unknown VARIANT=$VARIANT (expected full, probe-min, no-backports, diag, s1-mdio-module)"; exit 1 ;;
+  full|probe-min|no-backports|diag|s1-mdio-module|s1b-mdio-kmod) ;;
+  *) echo "FATAL: unknown VARIANT=$VARIANT (expected full, probe-min, no-backports, diag, s1-mdio-module, s1b-mdio-kmod)"; exit 1 ;;
 esac
 
 export TERM=dumb
@@ -109,7 +109,7 @@ if [ "$MODE" = "probe" ]; then
     [ -f "${d}/config-${PATCHVER}" ] || [ ! -f "${d}/config-6.18" ] || cp "${d}/config-6.18" "${d}/config-${PATCHVER}"
   done
 
-  if [ "$VARIANT" = "s1-mdio-module" ]; then
+  if [ "$VARIANT" = "s1-mdio-module" ] || [ "$VARIANT" = "s1b-mdio-kmod" ]; then
     MDIO_CFG="${QCB_DIR}/config-${PATCHVER}"
     # S1 deliberately changes exactly one kernel option. Everything else
     # remains identical to the 4ea6c15 diag build.
@@ -118,7 +118,15 @@ if [ "$MODE" = "probe" ]; then
       echo "FATAL: S1 could not set CONFIG_MDIO_IPQ4019=m in ${MDIO_CFG}"
       exit 1
     }
-    log "VARIANT=s1-mdio-module: set ONLY CONFIG_MDIO_IPQ4019=m in ${MDIO_CFG}."
+    log "VARIANT=${VARIANT}: set ONLY CONFIG_MDIO_IPQ4019=m in ${MDIO_CFG}."
+  fi
+
+  if [ "$VARIANT" = "s1b-mdio-kmod" ]; then
+    MDIO_KMOD_SRC="${SCRIPT_DIR}/../s1b-files/kmod-mdio-ipq4019.mk"
+    [ -f "$MDIO_KMOD_SRC" ] || { echo "FATAL: missing S1b kmod metadata ${MDIO_KMOD_SRC}"; exit 1; }
+    install -m 0644 "$MDIO_KMOD_SRC" \
+      "$WRT_DIR/package/kernel/linux/modules/zz-sbe1v1k-mdio-ipq4019.mk"
+    log "VARIANT=s1b-mdio-kmod: installed kmod-mdio-ipq4019 packaging metadata."
   fi
 
   # gpio-button-hotplug needs OpenWrt's exported uevent helpers. They live in
@@ -273,13 +281,13 @@ PY
   # nodes to the current board file, and 0351 inserts the port labels at
   # their new line numbers. 0350 still applies unchanged in between.
   PROBE_PATCH_OVERLAY="${SCRIPT_DIR}/../probe-patches"
-  if [ "$VARIANT" != "probe-min" ] && [ "$VARIANT" != "diag" ] && [ "$VARIANT" != "s1-mdio-module" ] && [ -d "$PROBE_PATCH_OVERLAY" ]; then
+  if [ "$VARIANT" != "probe-min" ] && [ "$VARIANT" != "diag" ] && [ "$VARIANT" != "s1-mdio-module" ] && [ "$VARIANT" != "s1b-mdio-kmod" ] && [ -d "$PROBE_PATCH_OVERLAY" ]; then
     for overlay in "${PROBE_PATCH_OVERLAY}"/*.patch; do
       [ -f "$overlay" ] || continue
       cp -f "$overlay" "${PATCH_DIR}/$(basename "$overlay")"
       log "Installed refreshed probe patch $(basename "$overlay") for Linux ${LINUX_VER}."
     done
-  elif [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ] || [ "$VARIANT" = "s1-mdio-module" ]; then
+  elif [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ] || [ "$VARIANT" = "s1-mdio-module" ] || [ "$VARIANT" = "s1b-mdio-kmod" ]; then
     log "VARIANT=${VARIANT}: NOT installing RDP433 0349/0351 rework overlay."
   fi
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
@@ -290,7 +298,7 @@ PY
     "0402-arm64-dts-qcom-ipq9574-add-pwm-node.patch"
     "0403-pwm-fix-period-calculation.patch"
   )
-  if [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ] || [ "$VARIANT" = "s1-mdio-module" ]; then
+  if [ "$VARIANT" = "probe-min" ] || [ "$VARIANT" = "diag" ] || [ "$VARIANT" = "s1-mdio-module" ] || [ "$VARIANT" = "s1b-mdio-kmod" ]; then
     SKIP_PATCHES+=(
       # Disable the old RDP433 port-node/mapping/label stack for the A control.
       "0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
@@ -348,7 +356,7 @@ PY
   log "Wrote ${GEN_KERNEL_MK} (LINUX_VERSION-${PATCHVER}:=${suffix})"
 fi
 
-if [ "$VARIANT" = "diag" ] || [ "$VARIANT" = "s1-mdio-module" ]; then
+if [ "$VARIANT" = "diag" ] || [ "$VARIANT" = "s1-mdio-module" ] || [ "$VARIANT" = "s1b-mdio-kmod" ]; then
   DIAG_SRC="${SCRIPT_DIR}/../diag-files/sbe-diag.sh"
   [ -f "$DIAG_SRC" ] || { echo "FATAL: missing diagnostic hook ${DIAG_SRC}"; exit 1; }
   mkdir -p "$WRT_DIR/files/etc/rc.d"
@@ -368,6 +376,9 @@ CONFIG_KERNEL_WERROR=n
 EOF
 if grep -q 'define Device/askey_sbe1v1k' "${QCB_DIR}/image/ipq95xx.mk" 2>/dev/null; then
   echo "CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y" >> .config
+fi
+if [ "$VARIANT" = "s1b-mdio-kmod" ]; then
+  echo "CONFIG_PACKAGE_kmod-mdio-ipq4019=y" >> .config
 fi
 if [ "$INCLUDE_MIN_LUCI" = "1" ]; then
   cat <<'EOF' >> .config
