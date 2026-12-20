@@ -3,6 +3,14 @@ name: SBE1V1K 7.3.9 Build
 on:
   workflow_dispatch:
     inputs:
+      variant:
+        description: "full baseline, probe-min A (no 0349-0351/LuCI), or no-backports control B"
+        type: choice
+        options:
+          - full
+          - probe-min
+          - no-backports
+        default: full
       mode:
         description: "baseline (keep 6.18) or probe (force 7.3.9)"
         type: choice
@@ -44,7 +52,7 @@ jobs:
       - name: Record workflow revision and inputs
         run: |
           echo "Workflow revision: ${GITHUB_SHA} (${GITHUB_REF})"
-          echo "mode=${{ inputs.mode }} kernel_patchver=${{ inputs.kernel_patchver }} kernel_version=${{ inputs.kernel_version }} stage_only=${{ inputs.stage_only }} skip_feeds_install=${{ inputs.skip_feeds_install }}"
+          echo "variant=${{ inputs.variant }} mode=${{ inputs.mode }} kernel_patchver=${{ inputs.kernel_patchver }} kernel_version=${{ inputs.kernel_version }} stage_only=${{ inputs.stage_only }} skip_feeds_install=${{ inputs.skip_feeds_install }}"
 
       - name: Free disk space
         run: |
@@ -68,6 +76,8 @@ jobs:
           KERNEL_VERSION: ${{ inputs.kernel_version }}
           LINUX_SHA256: ${{ inputs.linux_sha256 }}
           SKIP_FEEDS_INSTALL: ${{ inputs.skip_feeds_install && '1' || '0' }}
+          VARIANT: ${{ inputs.variant }}
+          INCLUDE_MIN_LUCI: ${{ inputs.variant == 'full' && '1' || '0' }}
         run: |
           chmod +x ./scripts/prepare-sbe1v1k.sh
           ./scripts/prepare-sbe1v1k.sh "$HOME/openwrt" "$MODE" "$KERNEL_PATCHVER" "$KERNEL_VERSION" "$LINUX_SHA256"
@@ -152,6 +162,27 @@ jobs:
             make -j"${BUILD_JOBS}" V=s 2>&1 | tee logs/world.log
             ls -lh bin/targets/qualcommbe/ipq95xx/ || true
           fi
+
+      - name: Validate images, DTS/FIT, checksums and driver logs
+        if: success() && inputs.stage_only == false
+        run: |
+          set -o pipefail
+          python3 "$GITHUB_WORKSPACE/scripts/validate-sbe1v1k.py" "$HOME/openwrt" "${{ inputs.variant }}" \
+            | tee "$HOME/openwrt/logs/validation-console.txt"
+
+      - name: Upload validation summary and report
+        if: always() && inputs.stage_only == false
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbe1v1k-${{ inputs.variant }}-validation
+          path: |
+            ~/openwrt/logs/validation-summary.txt
+            ~/openwrt/logs/validation-details.json
+            ~/openwrt/logs/validation-console.txt
+            ~/openwrt/.config
+            ~/openwrt/logs/dot-config.txt
+          if-no-files-found: ignore
+
       - name: Save dl, host tools and toolchain (even on kernel failure)
         if: always() && steps.cache-tc.outputs.cache-hit != 'true' && steps.cache-tc.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
@@ -167,11 +198,15 @@ jobs:
           key: ${{ steps.cache-tc.outputs.cache-primary-key }}
 
       - name: Upload firmware artifacts
-        if: success() && inputs.stage_only == false
+        if: always() && inputs.stage_only == false
         uses: actions/upload-artifact@v4
         with:
-          name: sbe1v1k-${{ inputs.mode }}-${{ inputs.kernel_version }}-images
-          path: ~/openwrt/bin/targets/qualcommbe/ipq95xx/*
+          name: sbe1v1k-${{ inputs.variant }}-${{ inputs.mode }}-${{ inputs.kernel_version }}-images
+          path: |
+            ~/openwrt/bin/targets/qualcommbe/ipq95xx/*
+            ~/openwrt/logs/validation-summary.txt
+            ~/openwrt/logs/validation-details.json
+          if-no-files-found: ignore
 
       - name: Collect .rej & .config before upload
         if: failure()
@@ -184,7 +219,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: sbe1v1k-${{ inputs.mode }}-failure-logs
+          name: sbe1v1k-${{ inputs.variant }}-${{ inputs.mode }}-failure-logs
           path: |
             ~/openwrt/logs/**/*
           if-no-files-found: ignore

@@ -8,7 +8,13 @@ LINUX_VER="${4:-7.3.9}"
 LINUX_SHA256="${5:-}"
 SKIP_FEEDS_INSTALL="${SKIP_FEEDS_INSTALL:-0}"
 INCLUDE_MIN_LUCI="${INCLUDE_MIN_LUCI:-1}"
+VARIANT="${VARIANT:-full}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+case "$VARIANT" in
+  full|probe-min|no-backports) ;;
+  *) echo "FATAL: unknown VARIANT=$VARIANT (expected full, probe-min, no-backports)"; exit 1 ;;
+esac
 
 export TERM=dumb
 export LC_ALL=C
@@ -116,6 +122,9 @@ if [ "$MODE" = "probe" ]; then
     log "Enabled generic hack ${p} for ${PATCHVER}."
   done
 
+  # The no-backports control deliberately reverts both mac80211/backports
+  # compatibility changes made for the 03ad22fb baseline.
+  if [ "$VARIANT" != "no-backports" ]; then
   # mac80211 backports provide their own cfg80211, but still need the
   # ieee80211_ptr field in struct net_device. OpenWrt's pending patch 731 adds
   # CONFIG_CFG80211_HEADERS for exactly this case; generic/config-6.18
@@ -174,6 +183,9 @@ explicitly.
  #include <net/cfg80211.h>
 MAC80211_HEX_PATCH
   log "Added mac80211 compatibility patch for mac_pton on Linux ${LINUX_VER}."
+  else
+    log "VARIANT=no-backports: reverting pending-731 and mac80211 hex.h compatibility changes."
+  fi
 
   # Linux 7.3.9 removed crypto/ghash-generic.ko; arm64 provides ghash-ce.ko.
   if grep -qF 'FILES:=$(LINUX_DIR)/crypto/ghash-generic.ko' "$CRYPTO_KMOD_MK"; then
@@ -249,12 +261,14 @@ PY
   # nodes to the current board file, and 0351 inserts the port labels at
   # their new line numbers. 0350 still applies unchanged in between.
   PROBE_PATCH_OVERLAY="${SCRIPT_DIR}/../probe-patches"
-  if [ -d "$PROBE_PATCH_OVERLAY" ]; then
+  if [ "$VARIANT" != "probe-min" ] && [ -d "$PROBE_PATCH_OVERLAY" ]; then
     for overlay in "${PROBE_PATCH_OVERLAY}"/*.patch; do
       [ -f "$overlay" ] || continue
       cp -f "$overlay" "${PATCH_DIR}/$(basename "$overlay")"
       log "Installed refreshed probe patch $(basename "$overlay") for Linux ${LINUX_VER}."
     done
+  elif [ "$VARIANT" = "probe-min" ]; then
+    log "VARIANT=probe-min: NOT installing RDP433 0349/0351 rework overlay."
   fi
   SKIP_DIR="/tmp/skipped-patches-${PATCHVER}"
   SKIP_PATCHES=(
@@ -264,6 +278,15 @@ PY
     "0402-arm64-dts-qcom-ipq9574-add-pwm-node.patch"
     "0403-pwm-fix-period-calculation.patch"
   )
+  if [ "$VARIANT" = "probe-min" ]; then
+    SKIP_PATCHES+=(
+      # Disable the old RDP433 port-node/mapping/label stack for the A control.
+      "0349-arm64-dts-qcom-Add-IPQ9574-RDP433-port-node.patch"
+      "0350-arm64-dts-qcom-add-AQR-NVMEM-node-for-IPQ9574-RDP433.patch"
+      "0351-arm64-dts-qcom-Add-label-to-EDMA-port-for-IPQ9574-RD.patch"
+    )
+    log "VARIANT=probe-min: 0349-0351 isolation enabled; base EDMA/MDIO/qcom_ppe DTSI patches remain."
+  fi
   mkdir -p "$SKIP_DIR"
   BEFORE_LIST="$(mktemp)"
   AFTER_LIST="$(mktemp)"
@@ -353,6 +376,39 @@ fi
 if [ "$MODE" = "probe" ] && grep -q '^CONFIG_PACKAGE_kmod-crypto-michael-mic=y' .config; then
   echo "FATAL: obsolete CONFIG_PACKAGE_kmod-crypto-michael-mic is still selected"
   exit 1
+fi
+
+if [ "$VARIANT" = "no-backports" ]; then
+  # B control: keep the 7.3.9 native kernel/driver stack and build without
+  # mac80211/backports-7.2 or any package that depends on its cfg80211 modules.
+  python3 - "$PWD/.config" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+prefixes = (
+    "kmod-mac80211", "kmod-cfg80211", "kmod-ath", "kmod-mt76",
+    "kmod-qcom-qmi-helpers", "wpad-", "hostapd", "ath12k-firmware-",
+    "ipq-wifi-",
+)
+out, disabled = [], []
+for line in path.read_text().splitlines():
+    m = re.match(r"^CONFIG_PACKAGE_([^=]+)=y$", line)
+    if m and m.group(1).startswith(prefixes):
+        disabled.append(m.group(1))
+        out.append(f"# CONFIG_PACKAGE_{m.group(1)} is not set")
+    else:
+        out.append(line)
+path.write_text("\n".join(out) + "\n")
+print("no-backports disabled", len(disabled), "packages")
+for name in disabled:
+    print("  -", name)
+left = [n for n in disabled if f"CONFIG_PACKAGE_{n}=y" in path.read_text().splitlines()]
+if left:
+    raise SystemExit(f"FATAL: failed to disable {left}")
+PY
+  log "VARIANT=no-backports: wireless backports packages disabled; native 7.3.9 drivers remain."
 fi
 
 grep -E '^CONFIG_(DEVEL|TARGET_(qualcommbe|ipq95xx|MULTI_PROFILE|PER_DEVICE_ROOTFS)|PACKAGE_(luci|uhttpd|ca-bundle|libustream-mbedtls))=|DEVICE_askey_sbe1v1k=' .config || true
