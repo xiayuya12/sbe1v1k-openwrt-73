@@ -41,6 +41,10 @@ on:
         description: "Skip feeds install to speed up debugging"
         type: boolean
         default: false
+      ramboot_only:
+        description: "RAM boot only: build and upload only askey_sbe1v1k initramfs FIT (no sysupgrade/factory/chainloader)"
+        type: boolean
+        default: false
       compare_run_a:
         description: "Optional completed probe-min run id for the CI A/B diff job"
         required: false
@@ -64,7 +68,7 @@ jobs:
       - name: Record workflow revision and inputs
         run: |
           echo "Workflow revision: ${GITHUB_SHA} (${GITHUB_REF})"
-          echo "variant=${{ inputs.variant }} mode=${{ inputs.mode }} kernel_patchver=${{ inputs.kernel_patchver }} kernel_version=${{ inputs.kernel_version }} stage_only=${{ inputs.stage_only }} skip_feeds_install=${{ inputs.skip_feeds_install }}"
+          echo "variant=${{ inputs.variant }} mode=${{ inputs.mode }} kernel_patchver=${{ inputs.kernel_patchver }} kernel_version=${{ inputs.kernel_version }} stage_only=${{ inputs.stage_only }} skip_feeds_install=${{ inputs.skip_feeds_install }} ramboot_only=${{ inputs.ramboot_only }}"
 
       - name: Free disk space
         run: |
@@ -176,14 +180,40 @@ jobs:
           fi
 
       - name: Validate images, DTS/FIT, checksums and driver logs
-        if: success() && inputs.stage_only == false
+        if: success() && inputs.stage_only == false && inputs.ramboot_only != true
         run: |
           set -o pipefail
           python3 "$GITHUB_WORKSPACE/scripts/validate-sbe1v1k.py" "$HOME/openwrt" "${{ inputs.variant }}" \
             | tee "$HOME/openwrt/logs/validation-console.txt"
 
+      - name: Validate and stage RAM-boot-only initramfs FIT
+        if: success() && inputs.stage_only == false && inputs.ramboot_only == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="$HOME/openwrt/bin/targets/qualcommbe/ipq95xx"
+          shopt -s nullglob
+          SRC=("$BIN"/openwrt-qualcommbe-ipq95xx-askey_sbe1v1k-initramfs-uImage.itb)
+          if [ "${#SRC[@]}" -ne 1 ]; then
+            echo "FATAL: expected one SBE1V1K initramfs FIT, found ${#SRC[@]}" >&2
+            exit 1
+          fi
+          OUT="$GITHUB_WORKSPACE/ramboot-out/openwrt-qualcommbe-ipq95xx-askey_sbe1v1k-initramfs-fit-uImage.itb"
+          mkdir -p "$(dirname "$OUT")"
+          cp -f "${SRC[0]}" "$OUT"
+          python3 "$GITHUB_WORKSPACE/scripts/validate-ramboot.py" "$OUT" "$HOME/openwrt" \
+            | tee "$HOME/openwrt/logs/ramboot-validation.txt"
+
+      - name: Upload RAM-boot-only initramfs FIT
+        if: success() && inputs.stage_only == false && inputs.ramboot_only == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbe1v1k-7.3.9-ramboot-initramfs-fit
+          path: ramboot-out/*.itb
+          if-no-files-found: error
+
       - name: Upload validation summary and report
-        if: always() && inputs.stage_only == false
+        if: always() && inputs.stage_only == false && inputs.ramboot_only != true
         uses: actions/upload-artifact@v4
         with:
           name: sbe1v1k-${{ inputs.variant }}-validation
@@ -214,7 +244,7 @@ jobs:
           key: ${{ steps.cache-tc.outputs.cache-primary-key }}
 
       - name: Upload firmware artifacts
-        if: always() && inputs.stage_only == false
+        if: always() && inputs.stage_only == false && inputs.ramboot_only != true
         uses: actions/upload-artifact@v4
         with:
           name: sbe1v1k-${{ inputs.variant }}-${{ inputs.mode }}-${{ inputs.kernel_version }}-images
