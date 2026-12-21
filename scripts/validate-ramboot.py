@@ -3,6 +3,7 @@
 import gzip
 import importlib.util
 import json
+import os
 import struct
 import sys
 import tempfile
@@ -96,6 +97,12 @@ def main():
     except Exception as exc:
         check(False, "FIT gzip kernel data decompresses", str(exc))
     if load is not None and image:
+        if os.environ.get("EXPECT_EARLYCON") == "1":
+            cmdline = b"earlycon=msm_serial_dm,0x78b1000 console=ttyMSM0,115200n8"
+            check(cmdline in image,
+                  "forced built-in earlycon cmdline is embedded in kernel Image",
+                  "earlycon=msm_serial_dm,0x78b1000 console=ttyMSM0,115200n8")
+            notes.append("earlycon diagnostic: built-in forced cmdline string present in decompressed kernel Image")
         kend = load + len(image)
         notes.append(f"kernel runtime RAM range: {load:#x}..{kend:#x} ({len(image)} bytes, gzip input {len(kdata)})")
         emb = fdt_data

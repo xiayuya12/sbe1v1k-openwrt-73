@@ -45,6 +45,10 @@ on:
         description: "RAM boot only: build and upload only askey_sbe1v1k initramfs FIT (no sysupgrade/factory/chainloader)"
         type: boolean
         default: false
+      earlycon_diag:
+        description: "One variable: force built-in earlycon=msm_serial_dm,0x78b1000 + ttyMSM0 console in 7.3.9"
+        type: boolean
+        default: false
       compare_run_a:
         description: "Optional completed probe-min run id for the CI A/B diff job"
         required: false
@@ -68,7 +72,7 @@ jobs:
       - name: Record workflow revision and inputs
         run: |
           echo "Workflow revision: ${GITHUB_SHA} (${GITHUB_REF})"
-          echo "variant=${{ inputs.variant }} mode=${{ inputs.mode }} kernel_patchver=${{ inputs.kernel_patchver }} kernel_version=${{ inputs.kernel_version }} stage_only=${{ inputs.stage_only }} skip_feeds_install=${{ inputs.skip_feeds_install }} ramboot_only=${{ inputs.ramboot_only }}"
+          echo "variant=${{ inputs.variant }} mode=${{ inputs.mode }} kernel_patchver=${{ inputs.kernel_patchver }} kernel_version=${{ inputs.kernel_version }} stage_only=${{ inputs.stage_only }} skip_feeds_install=${{ inputs.skip_feeds_install }} ramboot_only=${{ inputs.ramboot_only }} earlycon_diag=${{ inputs.earlycon_diag }}"
 
       - name: Free disk space
         run: |
@@ -94,6 +98,7 @@ jobs:
           SKIP_FEEDS_INSTALL: ${{ inputs.skip_feeds_install && '1' || '0' }}
           VARIANT: ${{ inputs.variant }}
           INCLUDE_MIN_LUCI: ${{ inputs.variant == 'full' && '1' || '0' }}
+          EARLYCON_DIAG: ${{ inputs.earlycon_diag && '1' || '0' }}
         run: |
           chmod +x ./scripts/prepare-sbe1v1k.sh
           ./scripts/prepare-sbe1v1k.sh "$HOME/openwrt" "$MODE" "$KERNEL_PATCHVER" "$KERNEL_VERSION" "$LINUX_SHA256"
@@ -189,6 +194,8 @@ jobs:
       - name: Validate and stage RAM-boot-only initramfs FIT
         if: success() && inputs.stage_only == false && inputs.ramboot_only == true
         shell: bash
+        env:
+          EXPECT_EARLYCON: ${{ inputs.earlycon_diag && '1' || '0' }}
         run: |
           set -euo pipefail
           BIN="$HOME/openwrt/bin/targets/qualcommbe/ipq95xx"
@@ -208,7 +215,7 @@ jobs:
         if: success() && inputs.stage_only == false && inputs.ramboot_only == true
         uses: actions/upload-artifact@v4
         with:
-          name: sbe1v1k-7.3.9-ramboot-initramfs-fit
+          name: sbe1v1k-7.3.9-ramboot-${{ inputs.earlycon_diag && 'earlycon-' || '' }}initramfs-fit
           path: ramboot-out/*.itb
           if-no-files-found: error
 

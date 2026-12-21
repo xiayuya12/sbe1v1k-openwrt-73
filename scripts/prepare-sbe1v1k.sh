@@ -9,6 +9,7 @@ LINUX_SHA256="${5:-}"
 SKIP_FEEDS_INSTALL="${SKIP_FEEDS_INSTALL:-0}"
 INCLUDE_MIN_LUCI="${INCLUDE_MIN_LUCI:-1}"
 VARIANT="${VARIANT:-full}"
+EARLYCON_DIAG="${EARLYCON_DIAG:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 case "$VARIANT" in
@@ -108,6 +109,38 @@ if [ "$MODE" = "probe" ]; then
     [ -d "${d}/patches-${PATCHVER}" ] || [ ! -d "${d}/patches-6.18" ] || cp -R "${d}/patches-6.18" "${d}/patches-${PATCHVER}"
     [ -f "${d}/config-${PATCHVER}" ] || [ ! -f "${d}/config-6.18" ] || cp "${d}/config-6.18" "${d}/config-${PATCHVER}"
   done
+
+  if [ "$EARLYCON_DIAG" = "1" ]; then
+    [ "$VARIANT" = "probe-min" ] || {
+      echo "FATAL: EARLYCON_DIAG is restricted to the probe-min baseline" >&2
+      exit 1
+    }
+    EARLYCON_CFG="${QCB_DIR}/config-${PATCHVER}"
+    # Single diagnostic variable: make early serial output active despite
+    # U-Boot resetting /chosen/bootargs from its environment. ARM64 offers
+    # FROM_BOOTLOADER or FORCE, so a built-in cmdline must be forced. Keep the
+    # existing U-Boot console speed/device and add only earlycon. This is a
+    # RAM-boot initramfs test; no root= or eMMC write logic is changed.
+    sed -i \
+      -e '/^CONFIG_CMDLINE=/d' \
+      -e '/^CONFIG_CMDLINE_FROM_BOOTLOADER=/d' \
+      -e '/^# CONFIG_CMDLINE_FROM_BOOTLOADER is not set/d' \
+      -e '/^CONFIG_CMDLINE_FORCE=/d' \
+      -e '/^# CONFIG_CMDLINE_FORCE is not set/d' \
+      "$EARLYCON_CFG"
+    printf '%s\n' \
+      'CONFIG_CMDLINE="earlycon=msm_serial_dm,0x78b1000 console=ttyMSM0,115200n8"' \
+      'CONFIG_CMDLINE_FORCE=y' >> "$EARLYCON_CFG"
+    grep -qxF 'CONFIG_CMDLINE="earlycon=msm_serial_dm,0x78b1000 console=ttyMSM0,115200n8"' "$EARLYCON_CFG" || {
+      echo "FATAL: earlycon diagnostic CMDLINE was not written to ${EARLYCON_CFG}" >&2
+      exit 1
+    }
+    grep -qxF 'CONFIG_CMDLINE_FORCE=y' "$EARLYCON_CFG" || {
+      echo "FATAL: CONFIG_CMDLINE_FORCE was not written to ${EARLYCON_CFG}" >&2
+      exit 1
+    }
+    log "EARLYCON_DIAG=1: only built-in cmdline forced to earlycon=msm_serial_dm,0x78b1000 console=ttyMSM0,115200n8 in ${EARLYCON_CFG}."
+  fi
 
   if [ "$VARIANT" = "s1-mdio-module" ] || [ "$VARIANT" = "s1b-mdio-kmod" ]; then
     MDIO_CFG="${QCB_DIR}/config-${PATCHVER}"
