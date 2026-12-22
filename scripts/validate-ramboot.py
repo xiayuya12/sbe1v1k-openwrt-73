@@ -103,6 +103,41 @@ def main():
                   "forced built-in earlycon cmdline is embedded in kernel Image",
                   "earlycon=msm_serial_dm,0x78b1000 console=ttyMSM0,115200n8")
             notes.append("earlycon diagnostic: built-in forced cmdline string present in decompressed kernel Image")
+        if os.environ.get("EXPECT_NETCONSOLE") == "1":
+            cmdline = b"netconsole=6666@192.168.255.1/lan1,6666@255.255.255.255/ console=ttyMSM0,115200n8"
+            check(cmdline in image,
+                  "forced built-in netconsole UDP6666 cmdline is embedded in kernel Image",
+                  "netconsole=6666@192.168.255.1/lan1,6666@255.255.255.255/ console=ttyMSM0,115200n8")
+            check(b"earlycon=msm_serial_dm,0x78b1000" not in image,
+                  "earlycon diagnostic token is absent from netconsole-only build")
+            check(b"init_netconsole" in image and b"netpoll_send_udp" in image,
+                  "built-in netconsole/netpoll symbols are present in decompressed Image")
+            notes.append("netconsole diagnostic: built-in forced UDP6666 cmdline present; earlycon token absent")
+            wrt = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+            cfgs = sorted((wrt / "build_dir").glob("target-*/linux-qualcommbe_ipq95xx/linux-*/.config")) if wrt else []
+            check(len(cfgs) == 1, "one final built kernel .config found", [str(x) for x in cfgs])
+            if len(cfgs) == 1:
+                actual = {}
+                for line in cfgs[0].read_text(errors="replace").splitlines():
+                    if line.startswith("CONFIG_") and "=" in line:
+                        key, val = line.split("=", 1)
+                        actual[key] = val
+                    elif line.startswith("# CONFIG_") and line.endswith(" is not set"):
+                        actual[line[2:-11]] = "n"
+                expected = {
+                    "CONFIG_NETCONSOLE": "y",
+                    "CONFIG_NETPOLL": "y",
+                    "CONFIG_NET_POLL_CONTROLLER": "y",
+                    "CONFIG_NETCONSOLE_DYNAMIC": "n",
+                    "CONFIG_NETCONSOLE_EXTENDED_LOG": "n",
+                    "CONFIG_MHI_BUS_PCI_GENERIC": "n",
+                    "CONFIG_QCOM_PPE": "m",
+                }
+                for key, want in expected.items():
+                    got = actual.get(key, "<absent>")
+                    okval = (got == want) or (want == "n" and key not in actual)
+                    check(okval, f"final kernel .config {key}={want}", f"actual={got}")
+                    notes.append(f"actual kernel .config: {key}={got}")
         kend = load + len(image)
         notes.append(f"kernel runtime RAM range: {load:#x}..{kend:#x} ({len(image)} bytes, gzip input {len(kdata)})")
         emb = fdt_data

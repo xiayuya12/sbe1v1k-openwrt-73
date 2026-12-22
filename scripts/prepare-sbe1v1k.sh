@@ -10,6 +10,7 @@ SKIP_FEEDS_INSTALL="${SKIP_FEEDS_INSTALL:-0}"
 INCLUDE_MIN_LUCI="${INCLUDE_MIN_LUCI:-1}"
 VARIANT="${VARIANT:-full}"
 EARLYCON_DIAG="${EARLYCON_DIAG:-0}"
+NETCONSOLE_DIAG="${NETCONSOLE_DIAG:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 case "$VARIANT" in
@@ -140,6 +141,51 @@ if [ "$MODE" = "probe" ]; then
       exit 1
     }
     log "EARLYCON_DIAG=1: only built-in cmdline forced to earlycon=msm_serial_dm,0x78b1000 console=ttyMSM0,115200n8 in ${EARLYCON_CFG}."
+  fi
+
+  if [ "$NETCONSOLE_DIAG" = "1" ]; then
+    [ "$VARIANT" = "probe-min" ] || {
+      echo "FATAL: NETCONSOLE_DIAG is restricted to the probe-min baseline" >&2
+      exit 1
+    }
+    [ "$EARLYCON_DIAG" != "1" ] || {
+      echo "FATAL: choose only one diagnostic (EARLYCON_DIAG or NETCONSOLE_DIAG)" >&2
+      exit 1
+    }
+    NETCONSOLE_CFG="${QCB_DIR}/config-${PATCHVER}"
+    # Single diagnostic variable: classic built-in netconsole. NETPOLL and
+    # NET_POLL_CONTROLLER are def_bool NETCONSOLE in Linux 7.3.9. Do not set
+    # NETCONSOLE_DYNAMIC, EXTENDED_LOG or any transport/driver option here.
+    upsert_kconfig_val "$NETCONSOLE_CFG" "CONFIG_NETCONSOLE" "y"
+    grep -qxF 'CONFIG_NETCONSOLE=y' "$NETCONSOLE_CFG" || {
+      echo "FATAL: CONFIG_NETCONSOLE=y was not written to ${NETCONSOLE_CFG}" >&2
+      exit 1
+    }
+    # ARM64 only offers FROM_BOOTLOADER or FORCE; U-Boot always supplies
+    # bootargs, so force a built-in cmdline to make netconsole take effect.
+    # Source IP is the recovery-side 192.168.255.1. Destination is limited
+    # broadcast with the default ff:ff:ff:ff:ff:ff target MAC, so no unknown
+    # collector MAC/IP is needed. UDP source and target ports are 6666.
+    # Keep the normal ttyMSM0 console; no earlycon token is included.
+    sed -i \
+      -e '/^CONFIG_CMDLINE=/d' \
+      -e '/^CONFIG_CMDLINE_FROM_BOOTLOADER=/d' \
+      -e '/^# CONFIG_CMDLINE_FROM_BOOTLOADER is not set/d' \
+      -e '/^CONFIG_CMDLINE_FORCE=/d' \
+      -e '/^# CONFIG_CMDLINE_FORCE is not set/d' \
+      "$NETCONSOLE_CFG"
+    printf '%s\n' \
+      'CONFIG_CMDLINE="netconsole=6666@192.168.255.1/lan1,6666@255.255.255.255/ console=ttyMSM0,115200n8"' \
+      'CONFIG_CMDLINE_FORCE=y' >> "$NETCONSOLE_CFG"
+    grep -qxF 'CONFIG_CMDLINE="netconsole=6666@192.168.255.1/lan1,6666@255.255.255.255/ console=ttyMSM0,115200n8"' "$NETCONSOLE_CFG" || {
+      echo "FATAL: netconsole diagnostic CMDLINE was not written to ${NETCONSOLE_CFG}" >&2
+      exit 1
+    }
+    grep -qxF 'CONFIG_CMDLINE_FORCE=y' "$NETCONSOLE_CFG" || {
+      echo "FATAL: CONFIG_CMDLINE_FORCE was not written to ${NETCONSOLE_CFG}" >&2
+      exit 1
+    }
+    log "NETCONSOLE_DIAG=1: CONFIG_NETCONSOLE=y; forced cmdline netconsole=6666@192.168.255.1/lan1,6666@255.255.255.255/ console=ttyMSM0,115200n8 in ${NETCONSOLE_CFG}."
   fi
 
   if [ "$VARIANT" = "s1-mdio-module" ] || [ "$VARIANT" = "s1b-mdio-kmod" ]; then
