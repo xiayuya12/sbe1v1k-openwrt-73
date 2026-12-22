@@ -110,8 +110,17 @@ def main():
                   "netconsole=6666@192.168.255.1/lan1,6666@255.255.255.255/ console=ttyMSM0,115200n8")
             check(b"earlycon=msm_serial_dm,0x78b1000" not in image,
                   "earlycon diagnostic token is absent from netconsole-only build")
-            check(b"init_netconsole" in image and b"netpoll_send_udp" in image,
-                  "built-in netconsole/netpoll symbols are present in decompressed Image")
+            # KALLSYMS stores names compressed, so use raw rodata string
+            # literals from drivers/net/netconsole.c and net/core/netpoll.c.
+            # All three are absent from the previous non-netconsole Image.
+            markers = (
+                b"network logging started\n",
+                b"netconsole: dropping message, requested skb len",
+                b"%s doesn't support polling, aborting\n",
+            )
+            check(all(m in image for m in markers),
+                  "built-in netconsole/netpoll rodata markers are present in decompressed Image",
+                  [m in image for m in markers])
             notes.append("netconsole diagnostic: built-in forced UDP6666 cmdline present; earlycon token absent")
             wrt = Path(sys.argv[2]) if len(sys.argv) > 2 else None
             cfgs = sorted((wrt / "build_dir").glob("target-*/linux-qualcommbe_ipq95xx/linux-*/.config")) if wrt else []
